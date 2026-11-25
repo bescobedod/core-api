@@ -28,6 +28,8 @@ const usuarioMuellePollo = require('../controllers/core/usuario_muelle_pollo.con
 const sedeTransporte = require('../controllers/core/sede_transporte.controller.js');
 const visitas = require('../controllers/core/visita.controller.js');
 const marcajes = require('../controllers/core/marcaje.controller.js');
+const active = require('../controllers/core/active_directory.controller.js');
+const cupones = require('../controllers/core/cupon.controller.js')
 const auth = require('../middlewares/auth.js');
 const upload = require('../middlewares/upload.js');
 const rateLimit = require('express-rate-limit');
@@ -254,5 +256,21 @@ router.post('/notificaciones/crearContexto', auth, notificacionContextos.crearCo
 router.get('/pilotoClienteSap/getPilotos', auth, pilotoClienteSap.getPilotos);
 router.post('/pilotoClienteSap/asignarClienteSap', auth, pilotoClienteSap.asignarClienteSap);
 router.get('/pilotoClienteSap/buscarClientes', auth, pilotoClienteSap.buscarClientes);
+
+
+//ACTIVE DIRECTORY
+router.get('/actived/users',active.getUsers)
+router.get('/actived/manager',auth,active.getManager)
+router.get('/actived/employees/:user',active.getEmployees)
+
+
+//Cupones
+router.get('/cupones',cupones.getCupones)
+router.post('/cupones',cupones.createCupon)
+
+
+
+
+
 
 module.exports = router
