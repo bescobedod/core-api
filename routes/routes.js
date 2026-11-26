@@ -266,7 +266,8 @@ router.get('/actived/employees/:user',active.getEmployees)
 
 //Cupones
 router.get('/cupones',cupones.getCupones)
-router.post('/cupones',cupones.createCupon)
+router.post('/cupones',auth,cupones.createCupon)
+router.put('/cupones/:id', cupones.updateCupon);
 
 
 

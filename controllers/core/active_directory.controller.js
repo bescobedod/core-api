@@ -14,7 +14,6 @@ async function getUsers(req, res)  {
 
 async function getManager(req, res){
     const user = req.user.email_office; 
-    console.log(user)
     try{
         const r = await llamarApi(`${ACTIVED_URL}/${user}/manager`);
         res.status(r.status).json(await r.json());
@@ -36,6 +35,16 @@ async function getEmployees(req, res){
     }
 }
 
+async function fetchManager(email) {
+    const r = await llamarApi(`${ACTIVED_URL}/${email}/manager`);
 
-module.exports ={getUsers,getManager,getEmployees}
+    if (!r.ok) {
+        throw new Error('Error getting manager');
+    }
+
+    return await r.json();
+}
+
+
+module.exports ={getUsers,getManager,getEmployees,fetchManager}
 

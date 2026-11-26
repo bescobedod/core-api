@@ -1,4 +1,5 @@
 const Cupones = require('../../models/core/tbl_cupones.model');
+const active = require('../../controllers/core/active_directory.controller.js'); //Obtener manager
 
 
 // ======================================
@@ -74,11 +75,17 @@ async function createCupon(req, res) {
             monto,
             fecha_creacion,
             fecha_vencimiento,
-            fecha_canjeo,
-            solicitante,
-            aprobador,
+            fecha_canjeo,     
             status
         } = req.body;
+
+        const solicitante = req.user.email_office; 
+        console.log("aaaaaaa"+solicitante)
+
+        const emailAprobador = await active.fetchManager(solicitante); 
+        console.log("aaaaaaa"+emailAprobador)
+        const  aprobador = emailAprobador.mail;
+
 
         // Validaciones básicas
         if (
@@ -103,6 +110,7 @@ async function createCupon(req, res) {
                 message: 'El monto no puede ser negativo'
             });
         }
+
 
         const nuevoCupon = await Cupones.create({
             serie,
