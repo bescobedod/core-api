@@ -1,6 +1,9 @@
 const Cupones = require('../../models/core/tbl_cupones.model');
 const active = require('../../controllers/core/active_directory.controller.js'); //Obtener manager
+const initEmpleadoModel = require('../../models/nomina/tEmpleado.model');
 
+const { Op } = require('sequelize');
+const  sequelize  = require('../../configuration/db.js');
 
 // ======================================
 // GET - Obtener todos los cupones
@@ -75,16 +78,12 @@ async function createCupon(req, res) {
             monto,
             fecha_creacion,
             fecha_vencimiento,
-            fecha_canjeo,     
+            fecha_canjeo,
             status
         } = req.body;
 
-        const solicitante = req.user.email_office; 
-        console.log("aaaaaaa"+solicitante)
-
-        const emailAprobador = await active.fetchManager(solicitante); 
-        console.log("aaaaaaa"+emailAprobador)
-        const  aprobador = emailAprobador.mail;
+        const solicitante = req.user.codigo_user;
+        const aprobador = await getAprobador(req.user.codigo_user);
 
 
         // Validaciones básicas
@@ -110,6 +109,8 @@ async function createCupon(req, res) {
                 message: 'El monto no puede ser negativo'
             });
         }
+
+        
 
 
         const nuevoCupon = await Cupones.create({
@@ -244,11 +245,45 @@ async function deleteCupon(req, res) {
     }
 }
 
+async function getJefeInmediatio(req,res){
+    const aprobador = await getAprobador(req.user.codigo_user);
+    return res.status(200).json({nombre:aprobador})
+}
+
+
+async function getAprobador(identifier) {
+    if (!identifier) return null;
+
+    const sequelizeNomina = await sequelize.sequelizeInit('NOMINA');
+    const EmpleadoModel = initEmpleadoModel(sequelizeNomina);
+    const empleado = await EmpleadoModel.findOne({
+        attributes: ['codEmpleadoJefe'],
+        where: {
+            [Op.or]: [
+                { aliasCodigo: identifier },
+                { email: identifier }
+            ],
+            
+        }
+    });
+    console.log(empleado)
+    if (!empleado?.codEmpleadoJefe) return null;
+
+    const jefe =  await EmpleadoModel.findOne({
+        where: {
+            codEmpleado: empleado.codEmpleadoJefe,
+            
+        }
+    });
+    return jefe.aliasCodigo;
+}
+
 
 module.exports = {
     getCupones,
     getCuponById,
     createCupon,
     updateCupon,
-    deleteCupon
+    deleteCupon,
+    getJefeInmediatio
 };

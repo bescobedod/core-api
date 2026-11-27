@@ -29,7 +29,8 @@ const sedeTransporte = require('../controllers/core/sede_transporte.controller.j
 const visitas = require('../controllers/core/visita.controller.js');
 const marcajes = require('../controllers/core/marcaje.controller.js');
 const active = require('../controllers/core/active_directory.controller.js');
-const cupones = require('../controllers/core/cupon.controller.js')
+const cupones = require('../controllers/core/cupon.controller.js');
+const cuponesSimphony = require('../controllers/core/cupon_symphony.controller.js');
 const auth = require('../middlewares/auth.js');
 const upload = require('../middlewares/upload.js');
 const rateLimit = require('express-rate-limit');
@@ -264,10 +265,18 @@ router.get('/actived/manager',auth,active.getManager)
 router.get('/actived/employees/:user',active.getEmployees)
 
 
-//Cupones
-router.get('/cupones',cupones.getCupones)
-router.post('/cupones',auth,cupones.createCupon)
+//CUPONES
+router.get('/cupones',cupones.getCupones);
+router.post('/cupones',auth,cupones.createCupon);
 router.put('/cupones/:id', cupones.updateCupon);
+router.get('/cupones/aprobador', auth,cupones.getJefeInmediatio);
+
+//CUPONES SIMPHONY
+
+router.post('/cupones/simphony',cuponesSimphony.consultarCuponMonto);
+
+
+
 
 
 
