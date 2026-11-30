@@ -95,6 +95,7 @@ router.post('/pedidoArtesano/registrarDeposito', auth, pedidoArtesano.registrarD
 router.post('/pedidoArtesano/editarDeposito', auth, pedidoArtesano.editarDeposito);
 router.post('/pedidoArtesano/eliminarDeposito', auth, pedidoArtesano.eliminarDeposito);
 router.post('/pedidoArtesano/cancelar', auth, pedidoArtesano.cancelar);
+router.post('/pedidoArtesano/rechazarPedidoRuta', auth, pedidoArtesano.rechazarPedidoRuta);
 router.post('/pedidoArtesano/cambiarFechaRequerida', auth, pedidoArtesano.cambiarFechaRequerida);
 router.get('/pedidoArtesano/getPedidosRuta', auth, pedidoArtesano.getPedidosRuta);
 router.get('/pedidoArtesano/getResumenRutas', auth, pedidoArtesano.getResumenRutas);

@@ -1317,6 +1317,59 @@ async function cancelar(req, res) {
     }
 }
 
+// POST /pedidoArtesano/rechazarPedidoRuta { id, motivo }
+// Rechazo de Avícola desde Pedidos de Pollo: solo CREADO y sin candado de otro usuario.
+async function rechazarPedidoRuta(req, res) {
+    try {
+        await exigirNivelPedidosPollo(req, ['escritura'], 'No tienes permiso para rechazar pedidos de la ruta');
+
+        const { id } = req.body;
+        validarId(id);
+
+        const motivo = textoObligatorio(req.body.motivo, MAX_COMENTARIO, 'El motivo del rechazo');
+
+        if (motivo.length < 5) throw new ErrorPedidoArtesano(400, 'El motivo del rechazo es obligatorio (mínimo 5 caracteres)');
+
+        const usuario = await nombreCortoDelUsuario(req);
+        const t = await sequelizeInit.sequelize.transaction();
+
+        try {
+            const pedido = await PedidoArtesanoModel.findByPk(id, { transaction: t, lock: t.LOCK.UPDATE });
+
+            if (!pedido) throw new ErrorPedidoArtesano(404, 'El pedido no existe');
+            if (pedido.estado !== 'CREADO') throw new ErrorPedidoArtesano(409, `Solo se pueden rechazar pedidos en estado Recibido; este pedido está en estado ${pedido.estado}`);
+
+            const candadoAjeno = await BloqueoRutaPolloModel.findOne({
+                where: { ruta_id: pedido.ruta_id, fecha: pedido.fecha_requerida, estado: 'ACTIVO', id_usuario: { [Op.ne]: req.user.id_usuario } },
+                transaction: t
+            });
+
+            if (candadoAjeno) {
+                throw new ErrorPedidoArtesano(409, `La ruta ${pedido.nombre_ruta || ''} está en proceso por otro usuario para el ${String(candadoAjeno.fecha).split('-').reverse().join('/')}. Debe liberarla antes de rechazar el pedido.`);
+            }
+
+            await cambiarEstado(
+                pedido,
+                ['CREADO'],
+                'RECHAZADO',
+                { rechazado_por: req.user.id_usuario, rechazado_por_nombre: usuario, fecha_rechazo: new Date(), motivo_rechazo: motivo },
+                usuario,
+                `Rechazado: ${motivo}`,
+                t
+            );
+
+            await t.commit();
+        } catch (error) {
+            await t.rollback();
+            throw error;
+        }
+
+        return res.json({ success: true, pedido: mapearPedido(await cargarPedido(id)) });
+    } catch (error) {
+        return responderError(res, error, 'Error al rechazar el pedido');
+    }
+}
+
 // GET /pedidoArtesano/getPendientes?estado=CREADO|EN_TRANSITO&fecha_desde=&fecha_hasta=
 // Pedidos del rastro por estado (por defecto CREADO), los de entrega más próxima primero.
 async function getPendientes(req, res) {
@@ -2731,6 +2784,7 @@ module.exports = {
     exportarPedidos,
     exportarPorCliente,
     cancelar,
+    rechazarPedidoRuta,
     getPedidosRuta,
     getResumenRutas,
     getComparativoRuta,
