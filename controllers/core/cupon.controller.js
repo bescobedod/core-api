@@ -1,7 +1,7 @@
 const Cupones = require('../../models/core/tbl_cupones.model');
 const active = require('../../controllers/core/active_directory.controller.js'); //Obtener manager
 const initEmpleadoModel = require('../../models/nomina/tEmpleado.model');
-
+const crypto = require('crypto');
 const { Op } = require('sequelize');
 const  sequelize  = require('../../configuration/db.js');
 
@@ -66,15 +66,14 @@ async function getCuponById(req, res) {
 
 
 // ======================================
-// POST - Crear un cupón
+// POST - Crear un cupón  
 // ======================================
 async function createCupon(req, res) {
     try {
 
         const {
             serie,
-            numero,
-            verificador,
+            numero,            
             monto,
             fecha_creacion,
             fecha_vencimiento,
@@ -110,7 +109,7 @@ async function createCupon(req, res) {
             });
         }
 
-        
+        const verificador = generarVerificador(numero,serie);
 
 
         const nuevoCupon = await Cupones.create({
@@ -276,6 +275,15 @@ async function getAprobador(identifier) {
         }
     });
     return jefe.aliasCodigo;
+}
+
+function generarVerificador(numero, serie) {
+  return crypto
+    .createHash('md5')
+    .update(`${numero}|${serie}`, 'utf8')
+    .digest('hex')
+    .substring(0, 5)
+    .toUpperCase();
 }
 
 
