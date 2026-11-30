@@ -2,12 +2,32 @@ const UsersModel = require('../../models/pioapp/users.model');
 const CamionModel = require('../../models/core/tbl_camion.model');
 const SedePilotoModel = require('../../models/core/tbl_sede_piloto.model');
 const SedeCamionModel = require('../../models/core/tbl_sede_camion.model');
+const DespachoRutaModel = require('../../models/core/tbl_despacho_ruta.model');
+const PedidoPosCabeceraModel = require('../../models/core/tbl_pedido_pos_cabecera.model');
+const PedidoEspecialModel = require('../../models/core/tbl_pedido_especial.model');
+const PedidoArtesanoModel = require('../../models/core/tbl_pedido_artesano.model');
+const { Op } = require('sequelize');
 
-// Sedes = muelles de Pollo (misma lista fija que en el resto de Core).
-const SEDES_POLLO = ['RAS-002', 'RAS-003', 'RAS-004'];
+// Sedes = muelles de Pollo (misma lista fija que en el resto de Core) más
+// INSUMOS, que no es una bodega sino el grupo de pilotos/camiones que se
+// muestran primero al despachar Pedidos de Insumos.
+const SEDES_TRANSPORTE = ['RAS-002', 'RAS-003', 'RAS-004', 'INSUMOS'];
+
+// Roles de PioApp (app.users.id_rol).
+const ROL_PILOTO = 1;
+const ROL_EMPLEADO = 3;
+
+// Estados con los que una ruta todavía depende de su piloto, por tabla.
+// "Por despachar": ya tiene transporte asignado pero no ha salido (no se ha
+// movido el stock en SAP). "En tránsito": ya salió y falta entregar.
+const ESTADOS_PILOTO_OCUPADO = {
+    pos: { porDespachar: ['PENDIENTE_ENRIQUECIMIENTO', 'RECIBIDO', 'VALIDADO', 'ERROR_ENVIO_SAP'], enTransito: ['EN_TRANSITO'] },
+    especial: { porDespachar: ['RECIBIDO', 'VALIDADO', 'ERROR_ENVIO_SAP'], enTransito: ['EN_TRANSITO'] },
+    artesano: { porDespachar: ['CREADO', 'VALIDADO'], enTransito: ['EN_TRANSITO'] }
+};
 
 function sedeValida(whs_code_origen) {
-    return SEDES_POLLO.includes(whs_code_origen);
+    return SEDES_TRANSPORTE.includes(whs_code_origen);
 }
 
 function nombreCompleto(u) {
@@ -20,7 +40,7 @@ async function getAsignacionesSede(req, res) {
     const { whs_code_origen } = req.query;
 
     if (!sedeValida(whs_code_origen)) {
-        return res.status(400).json({ error: `whs_code_origen debe ser uno de: ${SEDES_POLLO.join(', ')}`, success: false });
+        return res.status(400).json({ error: `whs_code_origen debe ser uno de: ${SEDES_TRANSPORTE.join(', ')}`, success: false });
     }
 
     try {
@@ -96,7 +116,7 @@ async function asignar(Model, campo, req, res, etiqueta) {
     const valor = req.body[campo];
 
     if (!sedeValida(whs_code_origen) || !valor) {
-        return res.status(400).json({ error: `whs_code_origen (${SEDES_POLLO.join(', ')}) y ${campo} son requeridos`, success: false });
+        return res.status(400).json({ error: `whs_code_origen (${SEDES_TRANSPORTE.join(', ')}) y ${campo} son requeridos`, success: false });
     }
 
     try {
@@ -119,7 +139,7 @@ async function quitar(Model, campo, req, res, etiqueta) {
     const valor = req.body[campo];
 
     if (!sedeValida(whs_code_origen) || !valor) {
-        return res.status(400).json({ error: `whs_code_origen (${SEDES_POLLO.join(', ')}) y ${campo} son requeridos`, success: false });
+        return res.status(400).json({ error: `whs_code_origen (${SEDES_TRANSPORTE.join(', ')}) y ${campo} son requeridos`, success: false });
     }
 
     try {
@@ -139,11 +159,131 @@ const quitarPiloto = (req, res) => quitar(SedePilotoModel, 'piloto_id', req, res
 const asignarCamion = (req, res) => asignar(SedeCamionModel, 'id_camion', req, res, 'camión');
 const quitarCamion = (req, res) => quitar(SedeCamionModel, 'id_camion', req, res, 'camión');
 
+function fechaDdMmAaaa(fecha) {
+    const [anio, mes, dia] = String(fecha || '').split('-');
+    return anio && mes && dia ? `${dia}/${mes}/${anio}` : String(fecha || '');
+}
+
+// Rutas (ruta + fecha) donde el piloto sigue haciendo falta: las que tienen
+// su transporte asignado y todavía no salen, y las que ya salieron pero
+// tienen pedidos sin entregar. Las rutas ya entregadas no cuentan.
+async function rutasPendientesDelPiloto(pilotoId) {
+    const despachos = await DespachoRutaModel.findAll({
+        where: { piloto_id: pilotoId },
+        attributes: ['ruta_id', 'fecha'],
+        raw: true
+    });
+
+    if (despachos.length === 0) return [];
+
+    const clave = (rutaId, fecha) => `${rutaId}|${fecha}`;
+    const despachosPiloto = new Set(despachos.map(d => clave(d.ruta_id, d.fecha)));
+    const rutaIds = [...new Set(despachos.map(d => d.ruta_id))];
+    const fechas = [...new Set(despachos.map(d => d.fecha))];
+
+    const buscar = (Model, estados) => Model.findAll({
+        where: {
+            ruta_id: { [Op.in]: rutaIds },
+            fecha_requerida: { [Op.in]: fechas },
+            estado: { [Op.in]: [...estados.porDespachar, ...estados.enTransito] }
+        },
+        attributes: ['ruta_id', 'nombre_ruta', 'fecha_requerida', 'estado'],
+        raw: true
+    }).then(filas => filas.map(f => ({ ...f, enTransito: estados.enTransito.includes(f.estado) })));
+
+    const filas = (await Promise.all([
+        buscar(PedidoPosCabeceraModel, ESTADOS_PILOTO_OCUPADO.pos),
+        buscar(PedidoEspecialModel, ESTADOS_PILOTO_OCUPADO.especial),
+        buscar(PedidoArtesanoModel, ESTADOS_PILOTO_OCUPADO.artesano)
+    ])).flat();
+
+    const rutas = new Map();
+
+    for (const f of filas) {
+        const k = clave(f.ruta_id, f.fecha_requerida);
+        if (!despachosPiloto.has(k)) continue;
+
+        const ruta = rutas.get(k) || { nombre_ruta: null, fecha: f.fecha_requerida, en_transito: false };
+        ruta.en_transito = ruta.en_transito || f.enTransito;
+        ruta.nombre_ruta = ruta.nombre_ruta || f.nombre_ruta || null;
+        rutas.set(k, ruta);
+    }
+
+    return [...rutas.values()]
+        .map(r => ({ ...r, nombre_ruta: r.nombre_ruta || 'Ruta sin nombre' }))
+        .sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+}
+
+// POST: el usuario deja de ser piloto. Se le cambia el rol en PioApp a
+// empleado (3) y se le quitan sus sedes. No se toca ningún pedido ni ruta:
+// si todavía tiene rutas por despachar o pedidos en tránsito, no se permite.
+async function darDeBajaPiloto(req, res) {
+    const pilotoId = Number(req.body.piloto_id);
+
+    if (!Number.isInteger(pilotoId) || pilotoId <= 0) {
+        return res.status(400).json({ error: 'piloto_id es requerido', success: false });
+    }
+
+    try {
+        const usuario = await UsersModel.findByPk(pilotoId, {
+            attributes: ['id_users', 'id_rol', 'first_name', 'second_name', 'first_last_name', 'second_last_name']
+        });
+
+        if (!usuario) {
+            return res.status(404).json({ error: 'El usuario no existe', success: false });
+        }
+
+        if (Number(usuario.id_rol) !== ROL_PILOTO) {
+            return res.status(400).json({ error: 'El usuario no tiene rol de piloto', success: false });
+        }
+
+        const pendientes = await rutasPendientesDelPiloto(pilotoId);
+
+        if (pendientes.length > 0) {
+            const describir = r => `${r.nombre_ruta} del ${fechaDdMmAaaa(r.fecha)}`;
+            const enTransito = pendientes.filter(r => r.en_transito);
+            const porDespachar = pendientes.filter(r => !r.en_transito);
+            const partes = [];
+
+            if (porDespachar.length > 0) {
+                partes.push(`Tiene rutas por despachar (${porDespachar.map(describir).join(', ')}): cambie antes la asignación de transporte.`);
+            }
+
+            if (enTransito.length > 0) {
+                partes.push(`Tiene pedidos en tránsito (${enTransito.map(describir).join(', ')}): deben entregarse primero.`);
+            }
+
+            return res.status(409).json({
+                error: `${nombreCompleto(usuario)} no se puede dar de baja como piloto. ${partes.join(' ')}`,
+                rutas: pendientes,
+                success: false
+            });
+        }
+
+        // Solo si sigue siendo piloto, por si otro usuario lo cambió mientras tanto.
+        const [actualizados] = await UsersModel.update(
+            { id_rol: ROL_EMPLEADO },
+            { where: { id_users: pilotoId, id_rol: ROL_PILOTO } }
+        );
+
+        if (actualizados === 0) {
+            return res.status(409).json({ error: 'El usuario ya no tiene rol de piloto', success: false });
+        }
+
+        await SedePilotoModel.update({ activo: false }, { where: { piloto_id: pilotoId, activo: true } });
+
+        return res.json({ success: true, piloto_id: pilotoId, nombre: nombreCompleto(usuario) });
+    } catch (error) {
+        return res.status(500).json({ error: 'Error al dar de baja al piloto', details: error.message, success: false });
+    }
+}
+
 module.exports = {
     getAsignacionesSede,
     getMapaSedes,
     asignarPiloto,
     quitarPiloto,
     asignarCamion,
-    quitarCamion
+    quitarCamion,
+    darDeBajaPiloto
 };

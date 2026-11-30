@@ -25,6 +25,8 @@ const { enviarExcelPedidosArtesano, enviarExcelPorCliente, cantidadEnvio, redond
 const { armarViajes, enviarReporteDetalle, enviarReporteEnTransito } = require('../../services/pedidoArtesanoReportesRuta');
 const { uploadBufferToS3, getPresignedUrl, deleteFromS3 } = require('../../integrations/aws/s3');
 const { upload } = require('../../middlewares/upload');
+// Pedidos especiales: viajan en el mismo documento del envío de la ruta.
+const { especialesPorEnviar, marcarEspecialesEnviados, marcarErrorEspeciales } = require('../../services/pedidoEspecial.service');
 
 // Menú (config.tbl_menu.nombre_menu) del pollo artesano. Cualquier nivel puede
 // buscar pedidos; crear y modificar pedidos y clientes pide 'escritura'.
@@ -1736,14 +1738,24 @@ async function cargarGrupoRuta({ ids, ajustes, versiones, piloto, usuario, req, 
             tiendas.totales.forEach((cantidad, c) => cantidadesSap.set(c, (cantidadesSap.get(c) || 0) + cantidad * factoresTienda.get(c)));
         }
 
+        // Pedidos especiales validados de la ruta: en bolsas, como las tiendas.
+        const especiales = envioRuta ? await especialesPorEnviar(ruta.id, envioRuta.fecha, t) : null;
+
+        if (especiales && especiales.totales.size > 0) {
+            const factoresEspecial = await factoresDeSap([...especiales.totales.keys()], ruta.whs_code_origen, true);
+
+            especiales.totales.forEach((cantidad, c) => cantidadesSap.set(c, (cantidadesSap.get(c) || 0) + cantidad * factoresEspecial.get(c)));
+        }
+
         const lineasSap = [...cantidadesSap].map(([codigo_producto, cantidad]) => ({ codigo_producto, cantidad: redondear(cantidad) }));
         // SAP recorta los comentarios largos: las tiendas van primero porque son las más importantes.
         const numerosTienda = (tiendas ? tiendas.cabeceras : []).filter(c => c.numero_pedido)
             .map(c => (c.codigo_tienda ? `${c.numero_pedido} (${c.codigo_tienda})` : c.numero_pedido));
         const numerosCliente = pedidos.map(p => p.numero_pedido);
+        const numerosEspecial = especiales ? especiales.numeros : [];
         // En el envío de la ruta van solo los números de pedido; la carga desde el rastro conserva su encabezado.
         const comentarios = envioRuta
-            ? [...numerosTienda, ...numerosCliente].join(', ')
+            ? [...numerosTienda, ...numerosEspecial, ...numerosCliente].join(', ')
             : `Pollo Artesano ${ruta.nombre_ruta}: ${numerosCliente.join(', ')}`;
 
         let documento;
@@ -1792,6 +1804,12 @@ async function cargarGrupoRuta({ ids, ajustes, versiones, piloto, usuario, req, 
                 { estado_linea: 'DESPACHADA' },
                 { where: { pedido_id: { [Op.in]: tiendas.ids }, cantidad_asignada: { [Op.gt]: 0 } }, transaction: t }
             );
+        }
+
+        if (especiales && especiales.pedidos.length > 0) {
+            const despacho = await DespachoRutaModel.findOne({ where: { ruta_id: ruta.id, fecha: envioRuta.fecha }, transaction: t });
+
+            await marcarEspecialesEnviados({ pedidos: especiales.pedidos, documento, despacho, usuario, transaction: t });
         }
 
         if (envioRuta) {
@@ -2238,6 +2256,8 @@ async function enviarRuta(req, res) {
                     { sap_error: error.detalle },
                     { where: { tipo_pedido: 'POLLO', ruta_id, fecha_requerida: fecha, sap_docnum: null, estado: 'VALIDADO' } }
                 ).catch(e => console.error('[PedidoArtesano] No se pudo guardar el error de SAP en las tiendas:', e.message));
+                // Igual con los especiales: guardan el mensaje y siguen validados.
+                await marcarErrorEspeciales(ruta_id, fecha, error.detalle, { cambiarEstado: false, usuario });
             }
 
             throw error;

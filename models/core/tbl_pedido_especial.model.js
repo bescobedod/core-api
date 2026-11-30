@@ -5,9 +5,11 @@ const PedidoEspecialHistorialModel = require('./tbl_pedido_especial_historial.mo
 
 class PedidoEspecialModel extends Model {}
 
-// Pedidos especiales: llegan de Simphony con el vendor PE AVICOLA, se
-// autorizan en Core y los recoge el supervisor (no llevan ruta ni camión).
-// Viven en sus propias tablas, aparte de tbl_pedidos_pos_*.
+// Pedidos especiales: llegan de Simphony con el vendor PE AVICOLA y se
+// autorizan en Core. Ya autorizados siguen el mismo flujo que Pollo:
+// RECIBIDO -> VALIDADO -> EN_TRANSITO -> ENTREGADO/ENTREGADO_PARCIAL (este
+// último lo pone PioApp), en la ruta de pollo de su tienda y en el camión de
+// esa ruta. Viven en sus propias tablas, aparte de tbl_pedidos_pos_*.
 PedidoEspecialModel.init({
     id: { type: DataTypes.UUID, primaryKey: true, defaultValue: DataTypes.UUIDV4, allowNull: false },
     codigo_empresa: { type: DataTypes.STRING(12), allowNull: true },
@@ -28,9 +30,25 @@ PedidoEspecialModel.init({
     autorizado_por_nombre: { type: DataTypes.STRING(150), allowNull: true },
     fecha_autorizacion: { type: DataTypes.DATE, allowNull: true },
     motivo_rechazo: { type: DataTypes.TEXT, allowNull: true },
-    fecha_preparacion: { type: DataTypes.DATE, allowNull: true },
-    fecha_listo: { type: DataTypes.DATE, allowNull: true },
-    usuario_listo: { type: DataTypes.STRING(150), allowNull: true },
+    // Ruta de pollo vigente de la tienda al recibir el pedido.
+    ruta_id: { type: DataTypes.UUID, allowNull: true },
+    nombre_ruta: { type: DataTypes.STRING(100), allowNull: true },
+    fecha_validacion: { type: DataTypes.DATE, allowNull: true },
+    // Transferencia a SAP del muelle al camión.
+    fecha_envio_sap: { type: DataTypes.DATE, allowNull: true },
+    sap_docentry: { type: DataTypes.INTEGER, allowNull: true },
+    sap_docnum: { type: DataTypes.INTEGER, allowNull: true },
+    sap_error: { type: DataTypes.TEXT, allowNull: true },
+    // Camión y piloto de la ruta (se copian de tbl_despacho_ruta, como en Pollo).
+    camion_id: { type: DataTypes.UUID, allowNull: true },
+    camion_placa: { type: DataTypes.STRING(20), allowNull: true },
+    piloto_id: { type: DataTypes.BIGINT, allowNull: true },
+    piloto_nombre: { type: DataTypes.STRING(500), allowNull: true },
+    fecha_asignacion_transporte: { type: DataTypes.DATE, allowNull: true },
+    usuario_asigno_transporte: { type: DataTypes.STRING(100), allowNull: true },
+    fecha_cancelacion: { type: DataTypes.DATE, allowNull: true },
+    usuario_cancelacion: { type: DataTypes.STRING(150), allowNull: true },
+    motivo_cancelacion: { type: DataTypes.TEXT, allowNull: true },
     // Los llena PioApp al confirmar la recepción — Core solo los lee.
     sap_delivery_docentry: { type: DataTypes.INTEGER, allowNull: true },
     sap_delivery_docnum: { type: DataTypes.INTEGER, allowNull: true },
@@ -44,6 +62,19 @@ PedidoEspecialModel.init({
     schema: 'logistica',
     timestamps: false
 })
+
+// Estados del pedido especial, en orden del flujo.
+PedidoEspecialModel.ESTADOS = Object.freeze({
+    PENDIENTE_APROBACION: 'PENDIENTE_APROBACION',
+    RECHAZADO: 'RECHAZADO',
+    RECIBIDO: 'RECIBIDO',
+    VALIDADO: 'VALIDADO',
+    ERROR_ENVIO_SAP: 'ERROR_ENVIO_SAP',
+    EN_TRANSITO: 'EN_TRANSITO',
+    ENTREGADO: 'ENTREGADO',
+    ENTREGADO_PARCIAL: 'ENTREGADO_PARCIAL',
+    CANCELADO: 'CANCELADO'
+});
 
 PedidoEspecialModel.hasMany(PedidoEspecialDetalleModel, { foreignKey: 'pedido_id', as: 'detalle' });
 PedidoEspecialDetalleModel.belongsTo(PedidoEspecialModel, { foreignKey: 'pedido_id', as: 'pedido' });

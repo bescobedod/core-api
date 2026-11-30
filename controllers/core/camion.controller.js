@@ -200,7 +200,122 @@ async function getAllCamiones(req, res) {
     }
 }
 
+const ESTADOS_CAMION = ['ACTIVO', 'INACTIVO', 'EN_MANTENIMIENTO'];
+
+class ErrorCamion extends Error {
+    constructor(status, mensaje) {
+        super(mensaje);
+        this.status = status;
+    }
+}
+
+function textoOpcional(valor, maximo, campo) {
+    if (valor === undefined || valor === null) return null;
+
+    const texto = String(valor).trim();
+
+    if (texto.length > maximo) throw new ErrorCamion(400, `${campo} admite máximo ${maximo} caracteres`);
+
+    return texto || null;
+}
+
+// Valida y normaliza los datos editables de un camión. La placa se guarda en
+// mayúsculas y sin espacios para que no se repita escrita distinto.
+function datosCamion(body) {
+    const placa = String(body.placa || '').replace(/\s+/g, '').toUpperCase();
+
+    if (!placa) throw new ErrorCamion(400, 'La placa es requerida');
+    if (placa.length > 20) throw new ErrorCamion(400, 'La placa admite máximo 20 caracteres');
+
+    let modelo = null;
+
+    if (body.modelo !== undefined && body.modelo !== null && String(body.modelo).trim() !== '') {
+        modelo = Number(body.modelo);
+        const anioMaximo = new Date().getFullYear() + 1;
+
+        if (!Number.isInteger(modelo) || modelo < 1950 || modelo > anioMaximo) {
+            throw new ErrorCamion(400, `El modelo debe ser un año entre 1950 y ${anioMaximo}`);
+        }
+    }
+
+    const estado = body.estado ? String(body.estado).trim().toUpperCase() : 'ACTIVO';
+
+    if (!ESTADOS_CAMION.includes(estado)) {
+        throw new ErrorCamion(400, `El estado debe ser uno de: ${ESTADOS_CAMION.join(', ')}`);
+    }
+
+    return {
+        placa,
+        marca: textoOpcional(body.marca, 100, 'La marca'),
+        linea: textoOpcional(body.linea, 100, 'La línea'),
+        modelo,
+        color: textoOpcional(body.color, 50, 'El color'),
+        estado
+    };
+}
+
+async function exigirPlacaLibre(placa, idCamionActual = null) {
+    const where = { placa };
+    if (idCamionActual) where.id_camion = { [Op.ne]: idCamionActual };
+
+    const existente = await CamionModel.findOne({ where, attributes: ['id_camion'] });
+
+    if (existente) throw new ErrorCamion(409, `Ya existe un camión con la placa ${placa}`);
+}
+
+function responderErrorCamion(res, error, mensaje) {
+    if (error instanceof ErrorCamion) {
+        return res.status(error.status).json({ error: error.message, success: false });
+    }
+
+    if (error.name === 'SequelizeUniqueConstraintError') {
+        return res.status(409).json({ error: 'Ya existe un camión con esa placa', success: false });
+    }
+
+    return res.status(500).json({ error: mensaje, details: error.message, success: false });
+}
+
+// POST /camion/crearCamion
+async function crearCamion(req, res) {
+    try {
+        const datos = datosCamion(req.body);
+        await exigirPlacaLibre(datos.placa);
+
+        const camion = await CamionModel.create(datos);
+
+        return res.json({ success: true, camion });
+    } catch (error) {
+        return responderErrorCamion(res, error, 'Error al crear el camión');
+    }
+}
+
+// POST /camion/actualizarCamion. Solo cambia los datos generales; el
+// kilometraje y lo demás lo siguen manejando las inspecciones. Las rutas ya
+// despachadas guardan su propia copia de la placa, así que no cambian.
+async function actualizarCamion(req, res) {
+    try {
+        const { id_camion } = req.body;
+
+        if (!id_camion) throw new ErrorCamion(400, 'id_camion es requerido');
+
+        const camion = await CamionModel.findByPk(id_camion);
+
+        if (!camion) throw new ErrorCamion(404, 'El camión no existe');
+
+        const datos = datosCamion(req.body);
+        await exigirPlacaLibre(datos.placa, id_camion);
+
+        await camion.update(datos);
+
+        return res.json({ success: true, camion });
+    } catch (error) {
+        return responderErrorCamion(res, error, 'Error al actualizar el camión');
+    }
+}
+
 module.exports = {
     getInspecciones,
-    getAllCamiones
+    getAllCamiones,
+    crearCamion,
+    actualizarCamion
 };

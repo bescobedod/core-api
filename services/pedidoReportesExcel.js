@@ -125,7 +125,8 @@ function filasResumenGeneral(resumenGeneral, codigosAntiguos = new Map()) {
 }
 
 // conFecha agrega la columna "Fecha de entrega" (reporte por rango).
-function columnasDetalle(conEntregas, conFecha) {
+// conEstado: la columna "Estado" sale con entregas o con pedidos no entregados.
+function columnasDetalle(conEntregas, conFecha, conEstado = conEntregas) {
     return [
         ...(conFecha ? [{ header: 'Fecha de entrega', key: 'fecha', width: 16, centrada: true, numFmt: 'dd/mm/yyyy' }] : []),
         { header: 'Ruta', key: 'ruta', width: 22 },
@@ -133,7 +134,7 @@ function columnasDetalle(conEntregas, conFecha) {
         { header: 'Tienda', key: 'tienda', width: 32 },
         { header: 'Tipo', key: 'tipo', width: 14 },
         { header: 'N° Pedido', key: 'numero_pedido', width: 18 },
-        ...(conEntregas ? [{ header: 'Estado', key: 'estado', width: 18 }] : []),
+        ...(conEstado ? [{ header: 'Estado', key: 'estado', width: 18 }] : []),
         { header: 'Código', key: 'codigo', width: 14 },
         { header: 'Código antiguo', key: 'codigo_antiguo', width: 16 },
         { header: 'Artículo', key: 'nombre', width: 44 },
@@ -187,21 +188,70 @@ function filasDetalle(rutasConBloques, etiquetaEstado, fecha, extras = {}) {
     return filas;
 }
 
+// Hoja "No entregados": una fila por artículo de cada pedido NO_ENTREGADO.
+// noEntregados son los mismos bloques del detalle (traen nombre_ruta y
+// fecha_requerida). conFecha agrega la columna de fecha (reporte por rango).
+function agregarHojaNoEntregados(libro, noEntregados, { titulo, lineas, conFecha, codigosEmpresa = new Map(), codigosAntiguos = new Map() }) {
+    const hoja = libro.addWorksheet('No entregados');
+    agregarTitulo(hoja, titulo, [
+        ...lineas,
+        `Total: ${noEntregados.length} pedido${noEntregados.length !== 1 ? 's' : ''} no entregado${noEntregados.length !== 1 ? 's' : ''}`
+    ]);
+
+    if (noEntregados.length === 0) {
+        hoja.addRow(['No hay pedidos no entregados con estos filtros.']);
+        return;
+    }
+
+    const filas = noEntregados.flatMap(bloque => bloque.items.map(item => ({
+        fecha: fechaExcel(String(bloque.fecha_requerida || '').slice(0, 10)),
+        ruta: bloque.nombre_ruta,
+        piloto: bloque.piloto_nombre || 'Sin asignar',
+        camion: bloque.camion_placa || 'Sin asignar',
+        codigo_empresa: codigosEmpresa.get(bloque.id_pedido),
+        tienda: bloque.nombre_tienda,
+        tipo: bloque.label || 'Pedido',
+        numero_pedido: bloque.numero_pedido,
+        codigo: item.codigo_producto,
+        codigo_antiguo: codigosAntiguos.get(item.codigo_producto),
+        nombre: item.nombre_producto,
+        pedido: item.cantidad_solicitada,
+        enviado: item.cantidad_asignada
+    })));
+
+    agregarTabla(hoja, [
+        ...(conFecha ? [{ header: 'Fecha de entrega', key: 'fecha', width: 16, centrada: true, numFmt: 'dd/mm/yyyy' }] : []),
+        { header: 'Ruta', key: 'ruta', width: 22 },
+        { header: 'Piloto', key: 'piloto', width: 30 },
+        { header: 'Camión', key: 'camion', width: 12 },
+        { header: 'Código empresa', key: 'codigo_empresa', width: 16, centrada: true },
+        { header: 'Tienda', key: 'tienda', width: 32 },
+        { header: 'Tipo', key: 'tipo', width: 14 },
+        { header: 'N° Pedido', key: 'numero_pedido', width: 18 },
+        { header: 'Código', key: 'codigo', width: 14 },
+        { header: 'Código antiguo', key: 'codigo_antiguo', width: 16 },
+        { header: 'Artículo', key: 'nombre', width: 44 },
+        { header: 'Pedido', key: 'pedido', width: 12, centrada: true },
+        { header: 'Enviado', key: 'enviado', width: 12, centrada: true }
+    ], filas);
+}
+
 // rutasConBloques: [{ nombre_ruta, bloques: [...] }] (mismo formato que el PDF).
 // resumenGeneral / conEntregas / resumenEstados / etiquetaEstado los calcula
 // el controlador con los mismos helpers del PDF, para que no puedan diferir.
 function construirExcelDetalle({
     fecha, descripcionFiltros, rutasConBloques, resumenGeneral, conEntregas, resumenEstados, faltantes, etiquetaEstado,
-    conCarga = false, codigosEmpresa, codigosAntiguos
+    conCarga = false, codigosEmpresa, codigosAntiguos, noEntregados = []
 }) {
     const libro = nuevoLibro();
+    const conEstado = conEntregas || noEntregados.length > 0;
 
     // ---- Resumen General ----
     const hojaResumen = libro.addWorksheet('Resumen General');
     agregarTitulo(hojaResumen, 'Detalle de Pedidos por Tienda — Resumen General', [
         `Fecha Entrega: ${fechaTexto(fecha)}`,
         descripcionFiltros,
-        conEntregas ? `Estado de los pedidos: ${resumenEstados}` : null
+        conEstado ? `Estado de los pedidos: ${resumenEstados}` : null
     ]);
 
     agregarTabla(hojaResumen, columnasResumenGeneral(conEntregas), filasResumenGeneral(resumenGeneral, codigosAntiguos));
@@ -212,7 +262,7 @@ function construirExcelDetalle({
 
     agregarTabla(
         hojaDetalle,
-        columnasDetalle(conEntregas, false),
+        columnasDetalle(conEntregas, false, conEstado),
         filasDetalle(rutasConBloques, etiquetaEstado, null, { codigosEmpresa, codigosAntiguos })
     );
 
@@ -232,6 +282,15 @@ function construirExcelDetalle({
             { header: 'Toneladas', key: 'toneladas', width: 12, centrada: true }
         ], filasCarga);
     }
+
+    // ---- No entregados ----
+    agregarHojaNoEntregados(libro, noEntregados, {
+        titulo: 'Pedidos no entregados',
+        lineas: [`Fecha Entrega: ${fechaTexto(fecha)}`, descripcionFiltros].filter(Boolean),
+        conFecha: false,
+        codigosEmpresa,
+        codigosAntiguos
+    });
 
     // Con filtro de producto la hoja de tiendas sin pedido no aplica.
     if (faltantes === null) return libro;
@@ -269,17 +328,18 @@ function construirExcelDetalle({
 // [{ semana, lunes, domingo, dias: [{ fecha, nombre_dia, faltantes }] }]).
 function construirExcelDetalleRango({
     fechaDesde, fechaHasta, descripcionFiltros, fechas, resumenGeneral, conEntregas, resumenEstados, etiquetaEstado,
-    conCarga = false, codigosEmpresa, codigosAntiguos, faltantesPorSemana = null
+    conCarga = false, codigosEmpresa, codigosAntiguos, faltantesPorSemana = null, noEntregados = []
 }) {
     const libro = nuevoLibro();
     const lineaRango = `Fechas de entrega: ${fechaTexto(fechaDesde)} al ${fechaTexto(fechaHasta)}`;
+    const conEstado = conEntregas || noEntregados.length > 0;
 
     // ---- Resumen General (todo el rango) ----
     const hojaResumen = libro.addWorksheet('Resumen General');
     agregarTitulo(hojaResumen, 'Detalle de Pedidos por Rango de Fechas — Resumen General', [
         lineaRango,
         descripcionFiltros,
-        conEntregas ? `Estado de los pedidos: ${resumenEstados}` : null
+        conEstado ? `Estado de los pedidos: ${resumenEstados}` : null
     ]);
     agregarTabla(hojaResumen, columnasResumenGeneral(conEntregas), filasResumenGeneral(resumenGeneral, codigosAntiguos));
 
@@ -288,7 +348,7 @@ function construirExcelDetalleRango({
     agregarTitulo(hojaDetalle, 'Detalle de Pedidos por Rango de Fechas', [lineaRango, descripcionFiltros]);
     agregarTabla(
         hojaDetalle,
-        columnasDetalle(conEntregas, true),
+        columnasDetalle(conEntregas, true, conEstado),
         fechas.flatMap(f => filasDetalle(f.rutasConBloques, etiquetaEstado, f.fecha, { codigosEmpresa, codigosAntiguos }))
     );
 
@@ -314,6 +374,15 @@ function construirExcelDetalleRango({
             { header: 'Toneladas', key: 'toneladas', width: 12, centrada: true }
         ], filasCarga);
     }
+
+    // ---- No entregados (todo el rango) ----
+    agregarHojaNoEntregados(libro, noEntregados, {
+        titulo: 'Pedidos no entregados',
+        lineas: [lineaRango, descripcionFiltros].filter(Boolean),
+        conFecha: true,
+        codigosEmpresa,
+        codigosAntiguos
+    });
 
     if (!faltantesPorSemana) return libro;
 
