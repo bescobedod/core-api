@@ -1,24 +1,60 @@
-const Cupones = require('../../models/core/tbl_cupones.model');
+const Cupones = require('../../models/pioapp/tbl_cupones.model.js');
 const active = require('../../controllers/core/active_directory.controller.js'); //Obtener manager
 const initEmpleadoModel = require('../../models/nomina/tEmpleado.model');
 const crypto = require('crypto');
 const { Op } = require('sequelize');
-const  sequelize  = require('../../configuration/db.js');
+const sequelize = require('../../configuration/db.js');
+const UsersModel = require('../../models/pioapp/users.model');
+const { enviarCorreo } = require('../../integrations/notificaciones/mailClient');
+const { buildCuponAprobacionHtml, firmarTokenAprobacion, verificarTokenAprobacion } = require('../../integrations/notificaciones/formats/CuponNotification.format.js');
+
+
+const REQUIRED_ALWAYS = ['serie', 'monto', 'fecha_inicio', 'fecha_vencimiento'];
+
+const REQUIRED_BY_SERIE = {
+    INTERNO: ['motivo'],
+    EXTERNO: ['documento', 'portador', 'cantidad', 'descripcion'],
+    DEFAULT: ['motivo']
+};
+
+const isEmpty = (v) =>
+    v === undefined || v === null || (typeof v === 'string' && v.trim() === '');
+
 
 // ======================================
 // GET - Obtener todos los cupones
 // ======================================
 async function getCupones(req, res) {
-    try {
+    const codigo = req.user.codigo_user;
+    const campo = req.query.tipo === 'aprobador' ? 'aprobador' : 'solicitante';
 
-        const cupones = await Cupones.findAll({
-            order: [['fecha_creacion', 'DESC']]
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 10, 1), 100);
+
+    try {
+        const atr = ['first_name', 'second_name', 'first_last_name', 'second_last_name'];
+
+        const { rows, count } = await Cupones.findAndCountAll({
+            where: {
+                [campo]: codigo,
+                ...(campo == "aprobador" && { status: 'PENDIENTE' })
+            },
+            include: [
+                { model: UsersModel, as: 'usuarioS', attributes: atr, required: false },
+                { model: UsersModel, as: 'usuarioA', attributes: atr, required: false }
+            ],
+            order: [['fecha_creacion', 'DESC'], ['id', 'DESC']],
+            limit,
+            offset: (page - 1) * limit
         });
 
         return res.status(200).json({
             success: true,
-            total: cupones.length,
-            data: cupones
+            total: count,
+            page,
+            limit,
+            totalPages: Math.ceil(count / limit),
+            data: rows
         });
 
     } catch (err) {
@@ -68,61 +104,114 @@ async function getCuponById(req, res) {
 // ======================================
 // POST - Crear un cupón  
 // ======================================
+
 async function createCupon(req, res) {
     try {
-
         const {
             serie,
-            numero,            
+            numero,
             monto,
-            fecha_creacion,
+            motivo,
+            documento,
+            portador,
+            descripcion,
+            cantidad,
+            fecha_inicio,
             fecha_vencimiento,
             fecha_canjeo,
-            status
+            status,
+            email_aprobador,
+            email_solicitante
         } = req.body;
 
         const solicitante = req.user.codigo_user;
-        const aprobador = await getAprobador(req.user.codigo_user);
+        const consultaAprobador = await getAprobador(req.user.id_jefe);
+        const aprobador = consultaAprobador?.codigo_user;
 
+        // Required fields for this serie
+        const body = req.body;
+        const serieKey = String(serie ?? '').toUpperCase();
+        const required = [
+            ...REQUIRED_ALWAYS,
+            ...(REQUIRED_BY_SERIE[serieKey] ?? REQUIRED_BY_SERIE.DEFAULT)
+        ];
 
-        // Validaciones básicas
-        if (
-            !serie ||
-            !numero ||
-            monto === undefined ||
-            monto === null ||
-            !fecha_creacion ||
-            !fecha_vencimiento ||
-            !solicitante ||
-            !aprobador
-        ) {
+        const missing = required.filter((campo) => isEmpty(body[campo]));
+        if (missing.length > 0) {
             return res.status(400).json({
                 success: false,
-                message: 'Faltan campos obligatorios'
+                message: 'Faltan campos obligatorios',
+                campos: missing
             });
         }
 
-        if (!Number.isFinite(Number(monto)) || Number(monto) < 0) {
+        if (!solicitante || !aprobador) {
             return res.status(400).json({
                 success: false,
-                message: 'El monto no puede ser negativo'
+                message: 'No se pudo determinar el solicitante o el aprobador'
             });
         }
 
-        const verificador = generarVerificador(numero,serie);
+        const montoNum = Number(monto);
+        if (!Number.isFinite(montoNum) || montoNum <= 0) {
+            return res.status(400).json({
+                success: false,
+                message: 'El monto no puede ser negativo o igual a 0'
+            });
+        }
 
+        const cantidadNum = isEmpty(cantidad) ? 1 : Number(cantidad);
+        if (!Number.isInteger(cantidadNum) || cantidadNum < 1) {
+            return res.status(400).json({
+                success: false,
+                message: 'La cantidad debe ser un entero mayor a 0'
+            });
+        }
 
-        const nuevoCupon = await Cupones.create({
-            serie,
-            numero,
-            verificador,
-            monto,
-            fecha_creacion,
-            fecha_vencimiento,
-            fecha_canjeo: fecha_canjeo || null,
-            solicitante,
-            aprobador,
-            status: status || 'PENDIENTE'
+        if (new Date(fecha_vencimiento) < new Date(fecha_inicio)) {
+            return res.status(400).json({
+                success: false,
+                message: 'La fecha de vencimiento no puede ser anterior a la fecha de inicio'
+            });
+        }
+
+        const monto_total = Math.round(cantidadNum * montoNum * 100) / 100;
+
+        const nuevoCupon = await Cupones.sequelize.transaction(async (transaction) => {
+            const cupon = await Cupones.create({
+                serie,
+                numero,
+                monto: montoNum,
+                cantidad: cantidadNum,
+                monto_total,
+                motivo: motivo?.trim() || null,
+                documento: documento?.trim() || null,
+                portador: portador?.trim() || null,
+                descripcion: descripcion?.trim() || null,
+                fecha_inicio,
+                fecha_vencimiento,
+                fecha_canjeo: fecha_canjeo || null,
+                solicitante,
+                aprobador,
+                status: status || 'PENDIENTE',
+                fecha_creacion: new Date()
+            }, { transaction });
+
+            const verificador = await generarVerificador(cupon.id, serie);
+            await cupon.update({ verificador }, { transaction });
+
+            return cupon;
+        });
+
+        const token = firmarTokenAprobacion(nuevoCupon);
+        const linkAprobar = `${process.env.APP_NOTIFICATIONS}/cupones/aprobar/${token}`;
+        const bodyHtml = buildCuponAprobacionHtml(nuevoCupon, req.user.nombre ?? solicitante, linkAprobar);
+
+        await enviarCorreo({
+            emisor: 'ALISA',
+            emailReceptor: email_aprobador,
+            asunto: `Solicitud aprobacion de cupones`,
+            bodyHtml
         });
 
         return res.status(201).json({
@@ -133,11 +222,7 @@ async function createCupon(req, res) {
 
     } catch (err) {
         console.error('Error al crear cupón:', err);
-
-        return res.status(500).json({
-            success: false,
-            error: err.message
-        });
+        return res.status(500).json({ success: false, error: err.message });
     }
 }
 
@@ -244,15 +329,35 @@ async function deleteCupon(req, res) {
     }
 }
 
-async function getJefeInmediatio(req,res){
-    const aprobador = await getAprobador(req.user.codigo_user);
-    return res.status(200).json({nombre:aprobador})
+async function getJefeInmediato(req, res) {
+    const aprobador = await getAprobador(req.user.id_jefe);
+    if (!aprobador) {
+        return res.status(404).json({
+            success: false,
+            message: 'Jefe inmediato no encontrado'
+        });
+    }
+    return res.status(200).json(
+        {
+            nombre: aprobador.first_name + " " + aprobador.first_last_name,
+            codigo: aprobador.codigo_user,
+            mail_jefe: aprobador.email_office,
+            mail_solicitante: req.user.email_office
+        }
+
+    )
 }
 
 
 async function getAprobador(identifier) {
     if (!identifier) return null;
 
+    const patron = await UsersModel.findOne({
+        where: {
+            id_users: identifier
+        }
+    })
+    /*
     const sequelizeNomina = await sequelize.sequelizeInit('NOMINA');
     const EmpleadoModel = initEmpleadoModel(sequelizeNomina);
     const empleado = await EmpleadoModel.findOne({
@@ -262,29 +367,98 @@ async function getAprobador(identifier) {
                 { aliasCodigo: identifier },
                 { email: identifier }
             ],
-            
+
         }
     });
     console.log(empleado)
     if (!empleado?.codEmpleadoJefe) return null;
 
-    const jefe =  await EmpleadoModel.findOne({
+    const jefe = await EmpleadoModel.findOne({
         where: {
             codEmpleado: empleado.codEmpleadoJefe,
-            
+
         }
-    });
-    return jefe.aliasCodigo;
+    });*/
+
+
+    return patron ?? null;
 }
 
 function generarVerificador(numero, serie) {
-  return crypto
-    .createHash('md5')
-    .update(`${numero}|${serie}`, 'utf8')
-    .digest('hex')
-    .substring(0, 5)
-    .toUpperCase();
+    return crypto
+        .createHash('md5')
+        .update(`${numero}|${serie}`, 'utf8')
+        .digest('hex')
+        .substring(0, 5)
+        .toUpperCase();
 }
+
+
+//// Aprobacion por correo
+const pagina = (titulo, mensaje, boton = '') => `
+<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>${titulo}</title></head>
+<body style="font-family:Arial,sans-serif;display:flex;justify-content:center;padding:48px;">
+  <div style="max-width:420px;text-align:center;">
+    <h2>${titulo}</h2><p>${mensaje}</p>${boton}
+  </div>
+</body></html>`;
+
+async function confirmarAprobacion(req, res) {
+    try {
+        const { cuponId } = verificarTokenAprobacion(req.params.token);
+        const cupon = await Cupones.findByPk(cuponId);
+
+        if (!cupon) return res.status(404).send(pagina('Cupón no encontrado', ''));
+        if (cupon.status !== 'PENDIENTE')
+            return res.send(pagina('Solicitud ya procesada', `Estado actual: ${cupon.status}`));
+
+        return res.send(pagina(
+            'Aprobar cupón',
+            `¿Aprobar el cupón ${cupon.serie} ${cupon.numero ?? ''} por Q ${Number(cupon.monto).toFixed(2)}?`,
+            `<form method="POST" style="display:flex;gap:12px;justify-content:center;">
+               <button type="submit" name="accion" value="APROBAR"
+                 style="background:#2183AE;color:#fff;padding:12px 24px;border:0;border-radius:8px;font-size:16px;">
+                 Aprobar
+               </button>
+               <button type="submit" name="accion" value="DENEGAR"
+                 style="background:#DC2626;color:#fff;padding:12px 24px;border:0;border-radius:8px;font-size:16px;">
+                 Denegar
+               </button>
+            </form>`
+        ));
+    } catch (err) {
+        return res.status(400).send(pagina('Enlace inválido o vencido', 'Solicita uno nuevo.'));
+    }
+}
+
+async function revisarPorToken(req, res) {
+    try {
+        const { cuponId } = verificarTokenAprobacion(req.params.token);
+        const cupon = await Cupones.findByPk(cuponId);
+
+        if (!cupon) return res.status(404).send(pagina('Cupón no encontrado', ''));
+        if (cupon.status !== 'PENDIENTE')
+            return res.send(pagina('Solicitud ya procesada', `Estado actual: ${cupon.status}`));
+
+        const accion = req.body?.accion === 'DENEGAR' ? 'DENEGAR' : 'APROBAR';
+
+        await cupon.update({ status: accion === 'DENEGAR' ? 'DENEGADO' : 'APROBADO' });
+
+        return res.send(pagina(
+            accion === 'DENEGAR' ? 'Cupón denegado' : 'Cupón aprobado',
+            'La respuesta quedó registrada.'
+        ));
+    } catch (err) {
+        return res.status(400).send(pagina('Enlace inválido o vencido', 'Solicita uno nuevo.'));
+    }
+}
+
+
+
+
+
+
 
 
 module.exports = {
@@ -293,5 +467,7 @@ module.exports = {
     createCupon,
     updateCupon,
     deleteCupon,
-    getJefeInmediatio
+    getJefeInmediato,
+    confirmarAprobacion,
+    revisarPorToken,
 };

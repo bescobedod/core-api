@@ -1,4 +1,26 @@
-const Cupones = require('../../models/core/tbl_cupones.model');
+const Cupones = require('../../models/pioapp/tbl_cupones.model');
+const UsersModel = require('../../models/pioapp/users.model');
+
+
+
+
+const MENSAJE_INVALIDO = "El cupón no es valido, verifique los datos:\n- Fecha de inicio y Final\n- Número y Verificador\n- Persona que autorizó";
+
+
+const hoyGuatemala = () =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Guatemala' }).format(new Date());
+
+
+const soloFecha = fecha => new Date(fecha).toISOString().slice(0, 10);
+
+function estaVigente(cupon) {
+    if (!cupon.fecha_creacion || !cupon.fecha_vencimiento) return false;
+
+    const hoy = hoyGuatemala();
+
+    return hoy >= soloFecha(cupon.fecha_creacion) &&
+        hoy <= soloFecha(cupon.fecha_vencimiento);
+}
 
 
 
@@ -9,16 +31,22 @@ async function consultarCuponMonto(req, res) {
     try {
 
         const { serieCupon, idVale, verificador } = req.body;
-
+        const atr = ['first_name', 'second_name', 'first_last_name', 'second_last_name'];
         const cupon = await Cupones.findOne({
             where: {
                 serie: serieCupon,
-                numero: idVale,
-                verificador: verificador
-            }
+                id: idVale,
+                verificador: verificador,
+                status: "APROBADO"
+
+            },
+            include: [
+                { model: UsersModel, as: 'usuarioS', attributes: atr, required: false },
+                { model: UsersModel, as: 'usuarioA', attributes: atr, required: false }
+            ],
         });
 
-        if (!cupon) {
+        if (!cupon || !estaVigente(cupon)) {
             return res.status(404).json({
                 existe: 0,
                 error: "El cupón no es valido, verifique los datos:\n- Fecha de inicio y Final\n- Número y Verificador\n- Persona que autorizó"
@@ -26,20 +54,22 @@ async function consultarCuponMonto(req, res) {
             });
         }
 
+
+
         return res.status(200).json({
-            
-            
-                existe: "",
-                montoTotal: Number(cupon.monto ?? 0),
-                noDocumento: "",
-                nombre: "",
-                tipoVale: "",
-                idValeComida: "",
-                valido: "",
-                fechaCanje: "",
-                tda_nombre: "",
-                mensaje: 'Asegurese de verificar la identidad de la persona indicada.'
-            
+
+
+            existe: 1,
+            montoTotal: Number(cupon.monto ?? 0),
+            noDocumento: "",
+            nombre: cupon.usuarioS.first_name +" " + cupon.usuarioS.last_name,
+            tipoVale: "Vale Descuento",
+            idValeComida: cupon.id,
+            valido: 1,
+            fechaCanje: null,
+            tda_nombre: "",
+            mensaje: 'Asegurese de verificar la identidad de la persona indicada.'
+
         });
 
 
@@ -55,7 +85,65 @@ async function consultarCuponMonto(req, res) {
 
 }
 
+// ======================================
+// PUT - Actualizar un cupón
+// ======================================
+async function canjearCupon(req, res) {
+    try {
+        const { serieCupon, idVale, verificador } = req.body;
+
+        if (!serieCupon || !idVale || !verificador) {
+            return res.status(400).json({
+                success: false,
+                message: 'Serie, id y verificador son obligatorios'
+            });
+        }
+
+        const [filasActualizadas, cuponesActualizados] = await Cupones.update(
+            { status: 'CANJEADO', fecha_canjeo: new Date(), empresa: req.body.empresa, tienda_canje: req.body.tienda },
+            {
+                where: {
+                    serie: serieCupon,
+                    id: idVale,
+                    verificador,
+                    status: 'APROBADO'
+                },
+                returning: true,
+                limit: 1,
+                logging: (sql, options) => {
+                    console.log('SQL:', sql);
+                    console.log('Valores:', options.bind);
+                }
+            }
+        );
+
+        if (filasActualizadas === 0) {
+            return res.status(404).json({
+                success: false,
+                message: 'Cupón no encontrado o no disponible para canje'
+            });
+        }
+        const cupon = cuponesActualizados[0];
+        return res.status(200).json({
+            validado: 1,
+            montoTotal: cupon.monto
+        });
+
+    } catch (err) {
+        console.error('Error al canjear cupón:', err);
+
+        return res.status(500).json({
+            success: false,
+            message: 'Error al canjear el cupón'
+        });
+    }
+}
+
+
+
 
 module.exports = {
-    consultarCuponMonto
+    consultarCuponMonto,
+    canjearCupon
+
 }

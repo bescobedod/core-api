@@ -1,6 +1,6 @@
 const axios = require('axios');
 
-const MAIL_SERVICE_URL = 'https://services.sistemaspinulito.com/notificaciones/mail/send';
+const MAIL_SERVICE_URL = process.env.MAIL_SERVICE_URL ?? 'https://services.sistemaspinulito.com/notificaciones/mail/send';
 
 // Envía un correo vía el servicio central de notificaciones (el mismo que
 // ya se usa en PIOAPP). emailReceptor puede ser un string separado por
