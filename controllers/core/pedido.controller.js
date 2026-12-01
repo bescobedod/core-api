@@ -24,7 +24,19 @@ const TiendaRutaInsumosModel = require('../../models/core/tbl_tiendas_rutas_insu
 const ArticuloVerduraModel = require('../../models/core/tbl_articulos_verdura.model');
 const CamionModel = require('../../models/core/tbl_camion.model');
 const DespachoRutaModel = require('../../models/core/tbl_despacho_ruta.model');
+const { datosClientesTicket, bloquesClientesRuta, bloquesClientesDetalle, bloquesClientesEnTransito, datosClientesResumenRuta, productosClientesReporte } = require('../../services/pedidoArtesanoEnReportes');
 const { nivelPermisoDeMenu } = require('../../services/permisosMenu.service');
+const {
+    esPedidoEspecial,
+    guardarPedidoEspecial,
+    especialesPorEnviar,
+    marcarEspecialesEnviados,
+    marcarErrorEspeciales,
+    datosEspecialesTicket,
+    datosEspecialesResumenRuta
+} = require('../../services/pedidoEspecial.service');
+const PedidoEspecialModel = require('../../models/core/tbl_pedido_especial.model');
+const PedidoEspecialDetalleModel = require('../../models/core/tbl_pedido_especial_detalle.model');
 
 PedidoPosCabeceraModel.hasMany(PedidoPosDetalleModel, { foreignKey: 'pedido_id', as: 'detalle' });
 PedidoPosDetalleModel.belongsTo(PedidoPosCabeceraModel, { foreignKey: 'pedido_id', as: 'cabecera' });
@@ -320,6 +332,7 @@ async function crearPedidoActivoFijo(req, res) {
 const ESTADO_PENDIENTE_ENRIQUECIMIENTO = 'PENDIENTE_ENRIQUECIMIENTO';
 const ESTADOS_FECHA_EDITABLE = ['PENDIENTE_ENRIQUECIMIENTO', 'RECIBIDO', 'VALIDADO'];
 const ESTADOS_RUTA_DESPACHADA = ['EN_TRANSITO', 'ENTREGADO', 'ENTREGADO_PARCIAL'];
+const ESTADO_NO_ENTREGADO = 'NO_ENTREGADO';
 
 function fechaHoyGuatemala() {
     // en-CA da el formato YYYY-MM-DD
@@ -937,6 +950,12 @@ function agruparLineasPorPedido(contenidoArchivo) {
 // como el procesamiento directo del archivo .txt.
 // ------------------------------------------------------------
 async function guardarPedidoPos(datosPedido, archivo_origen) {
+    // Los pedidos especiales (vendor PE AVICOLA) van a sus propias tablas,
+    // pendientes de autorización.
+    if (esPedidoEspecial(datosPedido.vendor_name)) {
+        return guardarPedidoEspecial(datosPedido, archivo_origen);
+    }
+
     const {
         vendor_name,
         vendor_id,
@@ -1552,6 +1571,18 @@ async function actualizarTransporte({ ruta_id, fecha, camion_id, piloto_id, usua
         const camion = await CamionModel.findByPk(camion_id, { transaction: t });
         const piloto = await UsersModel.findByPk(piloto_id);
 
+        // Un camión inactivo no se puede asignar; solo se acepta si la ruta ya
+        // lo tenía (volver a guardar la misma asignación).
+        if (camion && camion.estado === 'INACTIVO') {
+            const actual = await DespachoRutaModel.findOne({ where: { ruta_id, fecha }, attributes: ['camion_id'], transaction: t });
+
+            if (!actual || actual.camion_id !== camion_id) {
+                const error = new Error(`El camión ${camion.placa} está inactivo`);
+                error.status = 400;
+                throw error;
+            }
+        }
+
         const camion_placa = camion ? camion.placa : null;
         const piloto_nombre = piloto
             ? [piloto.first_name, piloto.second_name, piloto.first_last_name, piloto.second_last_name].filter(Boolean).join(' ')
@@ -1597,6 +1628,23 @@ async function actualizarTransporte({ ruta_id, fecha, camion_id, piloto_id, usua
             transaction: t
         });
 
+        // Los pedidos especiales de la ruta salen en el mismo camión.
+        await PedidoEspecialModel.update({
+            camion_id,
+            camion_placa,
+            piloto_id,
+            piloto_nombre,
+            fecha_asignacion_transporte: ahora,
+            usuario_asigno_transporte: usuario_asigno
+        }, {
+            where: {
+                ruta_id,
+                fecha_requerida: fecha,
+                estado: { [Op.notIn]: ['PENDIENTE_APROBACION', 'RECHAZADO', 'CANCELADO'] }
+            },
+            transaction: t
+        });
+
         await t.commit();
 
         return asignacion;
@@ -1607,6 +1655,10 @@ async function actualizarTransporte({ ruta_id, fecha, camion_id, piloto_id, usua
 }
 
 function mapearErrorTransporte(error) {
+    if (error.status === 400) {
+        return { status: 400, mensaje: error.message };
+    }
+
     if (error.name === 'SequelizeUniqueConstraintError') {
         const campo = (error.errors && error.errors[0] && error.errors[0].path) || '';
         let mensaje = 'Ese camión o piloto ya está asignado a otra ruta este día';
@@ -1680,6 +1732,20 @@ async function trasladarPiloto(req, res) {
         if (estadosUnicos.length !== 1 || estadosUnicos[0] !== 'EN_TRANSITO') {
             return res.status(409).json({
                 error: 'Solo se puede trasladar el piloto mientras el envío está en tránsito — ya hay tiendas con la entrega confirmada',
+                success: false
+            });
+        }
+
+        // El traslado también cambia el camión/piloto de los pedidos especiales
+        // de la ruta (mismo camión): no se permite si alguno ya se entregó.
+        const especialEntregado = await PedidoEspecialModel.findOne({
+            where: { ruta_id, fecha_requerida: fecha, estado: { [Op.in]: ['ENTREGADO', 'ENTREGADO_PARCIAL'] } },
+            attributes: ['id']
+        });
+
+        if (especialEntregado) {
+            return res.status(409).json({
+                error: 'Solo se puede trasladar el piloto mientras el envío está en tránsito — ya hay pedidos especiales con la entrega confirmada',
                 success: false
             });
         }
@@ -2018,7 +2084,13 @@ async function enviarTransferenciaPollo(req, res) {
             raw: true
         });
 
-        if (lineasDetalle.length === 0) {
+        // Los pedidos especiales validados de la ruta van en el mismo documento.
+        const especiales = await especialesPorEnviar(ruta_id, fecha);
+        const totalPorCodigo = new Map(lineasDetalle.map(l => [l.codigo_producto, Number(l.cantidad_total)]));
+
+        especiales.totales.forEach((cantidad, codigo) => totalPorCodigo.set(codigo, (totalPorCodigo.get(codigo) || 0) + cantidad));
+
+        if (totalPorCodigo.size === 0) {
             return res.status(400).json({
                 error: 'No hay artículos con cantidad asignada para transferir. Primero calcula el stock y guarda la asignación.',
                 success: false
@@ -2029,13 +2101,13 @@ async function enviarTransferenciaPollo(req, res) {
         // StockTransfer de SAP se mueve en la Unidad de Inventario (libras)
         // — se reconsulta SAP (no se confía en un factor guardado) para
         // convertir cada línea antes de crear la transferencia.
-        const codigosDetalle = lineasDetalle.map(l => l.codigo_producto);
+        const codigosDetalle = [...totalPorCodigo.keys()];
         const stockInfo = await consultarStockPollo(codigosDetalle, ruta.whs_code_origen);
         const factorPorCodigo = new Map(stockInfo.map(s => [s.codigo_articulo, s.sales_items_per_unit || 1]));
 
-        const lineasSap = lineasDetalle.map(l => ({
-            codigo_producto: l.codigo_producto,
-            cantidad: Number(l.cantidad_total) * (factorPorCodigo.get(l.codigo_producto) || 1)
+        const lineasSap = codigosDetalle.map(codigo => ({
+            codigo_producto: codigo,
+            cantidad: totalPorCodigo.get(codigo) * (factorPorCodigo.get(codigo) || 1)
         }));
 
         const cabecerasAfectadas = await PedidoPosCabeceraModel.findAll({
@@ -2045,11 +2117,14 @@ async function enviarTransferenciaPollo(req, res) {
         const idsPedidos = cabecerasAfectadas.map(c => c.id);
         // codigo_tienda (no nombre_tienda) para no arriesgar el límite de
         // longitud del campo Comments de SAP en rutas con muchas tiendas.
-        const comentarios = [...new Set(
-            cabecerasAfectadas
+        // Las tiendas primero (SAP recorta los comentarios largos), luego los especiales.
+        const comentarios = [...new Set([
+            ...cabecerasAfectadas
                 .filter(c => c.numero_pedido)
-                .map(c => c.codigo_tienda ? `${c.numero_pedido} (${c.codigo_tienda})` : c.numero_pedido)
-        )].join(', ');
+                .map(c => c.codigo_tienda ? `${c.numero_pedido} (${c.codigo_tienda})` : c.numero_pedido),
+            ...especiales.numeros
+        ])].join(', ');
+        const usuarioEnvio = (req.user && (req.user.nombre || req.user.id_usuario)) || null;
 
         let resultadoSap;
 
@@ -2066,6 +2141,8 @@ async function enviarTransferenciaPollo(req, res) {
                 sap_error: sapError.message
             }, { where: { id: { [Op.in]: idsPedidos } } });
 
+            await marcarErrorEspeciales(ruta_id, fecha, sapError.message, { cambiarEstado: true, usuario: usuarioEnvio });
+
             return res.status(502).json({
                 error: 'SAP rechazó la transferencia',
                 details: sapError.message,
@@ -2078,6 +2155,8 @@ async function enviarTransferenciaPollo(req, res) {
 
         try {
             const ahora = new Date();
+
+            await marcarEspecialesEnviados({ pedidos: especiales.pedidos, documento: resultadoSap, despacho, usuario: usuarioEnvio, transaction: t });
 
             await PedidoPosCabeceraModel.update({
                 estado: 'EN_TRANSITO',
@@ -2326,62 +2405,37 @@ function construirPdfTicket(res, { nombreRuta, tipoPedido, fecha, whsOrigen, whs
     doc.font('Helvetica-Bold').fontSize(12).text('Detalle de artículos');
     doc.moveDown(0.5);
 
-    // Tabla simple (sin librería extra): columnas fijas por posición X
-    const startX = doc.x;
-    const anchoCodigo = 65;
-    const anchoDescripcion = 195;
-    const anchoUnidad = 110;
-    const anchoCantidad = 70;
-    const colCodigo = startX;
-    const colDescripcion = startX + anchoCodigo + 10;
-    const colUnidad = startX + anchoCodigo + anchoDescripcion + 20;
-    const colCantidad = startX + anchoCodigo + anchoDescripcion + anchoUnidad + 30;
-    const anchoTabla = anchoCodigo + anchoDescripcion + anchoUnidad + anchoCantidad + 30;
+    // Tabla con bordes, artículos en orden alfabético. Si no cabe, sigue en
+    // la hoja siguiente repitiendo el encabezado.
+    const startX = doc.page.margins.left;
+    const TAMANO_TICKET = 9;
+    const columnas = columnasContiguas(startX, [
+        { ancho: 70 },
+        { ancho: 220 },
+        { ancho: 110 },
+        { ancho: 70, alinear: 'right' }
+    ]);
+    const limiteInferior = () => doc.page.height - doc.page.margins.bottom;
 
     const filaEncabezado = () => {
-        doc.font('Helvetica-Bold').fontSize(9);
-        doc.text('Código', colCodigo, doc.y, { width: anchoCodigo });
-        doc.text('Descripción', colDescripcion, doc.y, { width: anchoDescripcion });
-        doc.text('Unidad', colUnidad, doc.y, { width: anchoUnidad });
-        doc.text('Cantidad', colCantidad, doc.y, { width: anchoCantidad, align: 'right' });
-        doc.moveDown(0.3);
-        doc.moveTo(startX, doc.y).lineTo(startX + anchoTabla, doc.y).strokeColor('#cccccc').stroke();
-        doc.moveDown(0.4);
+        const celdas = celdasDesdeColumnas(columnas, ['Código', 'Descripción', 'Unidad', 'Cantidad']);
+        dibujarCeldasTabla(doc, celdas, { fuenteBase: 'Helvetica-Bold', fondo: TABLA_COLOR_FONDO_ENCABEZADO, tamano: TAMANO_TICKET });
     };
 
     filaEncabezado();
-    doc.font('Helvetica').fontSize(9);
 
-    lineas.forEach(l => {
-        if (doc.y > 680) {
+    ordenarItemsAlfabetico(lineas, 'descripcion_producto').forEach(l => {
+        const celdas = celdasDesdeColumnas(columnas, [l.codigo_producto, l.descripcion_producto, l.unidad_medida, l.cantidad]);
+
+        if (doc.y + altoFilaTabla(doc, celdas, 'Helvetica', TAMANO_TICKET) > limiteInferior()) {
             doc.addPage();
             filaEncabezado();
-            doc.font('Helvetica').fontSize(9);
         }
 
-        const y = doc.y;
-        const codigo = l.codigo_producto || '—';
-        const descripcion = l.descripcion_producto || '—';
-        const unidad = l.unidad_medida || '—';
-        const cantidad = String(l.cantidad);
-
-        // La altura de la fila la define la celda más alta (código,
-        // descripción o unidad pueden partirse en más de una línea)
-        const alturaFila = Math.max(
-            doc.heightOfString(codigo, { width: anchoCodigo }),
-            doc.heightOfString(descripcion, { width: anchoDescripcion }),
-            doc.heightOfString(unidad, { width: anchoUnidad }),
-            doc.heightOfString(cantidad, { width: anchoCantidad })
-        );
-
-        doc.text(codigo, colCodigo, y, { width: anchoCodigo });
-        doc.text(descripcion, colDescripcion, y, { width: anchoDescripcion });
-        doc.text(unidad, colUnidad, y, { width: anchoUnidad });
-        doc.text(cantidad, colCantidad, y, { width: anchoCantidad, align: 'right' });
-
-        doc.y = y + alturaFila + 6;
+        dibujarCeldasTabla(doc, celdas, { fuenteBase: 'Helvetica', tamano: TAMANO_TICKET });
     });
 
+    doc.x = startX;
     doc.moveDown(2);
 
     // Líneas de firma
@@ -2456,6 +2510,20 @@ function formatearFechaHoraTicket(fecha) {
     return d.toLocaleString('es-GT', { dateStyle: 'short', timeStyle: 'short' });
 }
 
+// Suma al ticket de pollo lo que suben los clientes externos: mismo artículo en la misma línea, los demás al final.
+function sumarLineasClientes(lineasTiendas, lineasClientes) {
+    const porCodigo = new Map(lineasTiendas.map(l => [l.codigo_producto, { ...l }]));
+
+    for (const c of lineasClientes) {
+        const linea = porCodigo.get(c.codigo_producto);
+
+        if (linea) linea.cantidad += c.cantidad;
+        else porCodigo.set(c.codigo_producto, { ...c });
+    }
+
+    return [...porCodigo.values()];
+}
+
 // Estados en los que se puede VER el ticket ya generado (solo lectura).
 // Firmarlo sigue exigiendo EN_TRANSITO, eso se valida aparte en
 // firmarTicketPollo/firmarTicketInsumos.
@@ -2485,7 +2553,11 @@ async function generarTicketPollo(req, res) {
             where: { tipo_pedido: 'POLLO', fecha_requerida: fecha, ruta_id, estado: { [Op.in]: ESTADOS_TICKET_VISIBLE } }
         });
 
-        if (!cabecera) {
+        // Pedidos de clientes externos y pedidos especiales que salieron en la misma ruta; una ruta puede llevar solo
+        // clientes o solo especiales.
+        const [clientes, especiales] = await Promise.all([datosClientesTicket(ruta_id, fecha), datosEspecialesTicket(ruta_id, fecha)]);
+
+        if (!cabecera && !clientes.hayPedidos && !especiales.hayPedidos) {
             return res.status(400).json({
                 error: 'Esta ruta no está en tránsito ni entregada para esta fecha, no se puede ver el ticket',
                 success: false
@@ -2510,12 +2582,26 @@ async function generarTicketPollo(req, res) {
             raw: true
         });
 
-        const lineas = lineasDetalle.map(l => ({
+        // Las líneas de los especiales (en bolsas, como las tiendas) se suman igual que las de los clientes.
+        const lineas = sumarLineasClientes(sumarLineasClientes(lineasDetalle.map(l => ({
             codigo_producto: l.codigo_producto,
             descripcion_producto: l.descripcion_producto,
             unidad_medida: l.unidad_medida,
             cantidad: Number(l.cantidad_total)
-        }));
+        })), especiales.lineas), clientes.lineas);
+
+        const despacho = cabecera ? null : await DespachoRutaModel.findOne({ where: { ruta_id, fecha } });
+        const origen = cabecera || despacho || {};
+        const docTiendas = cabecera ? cabecera.sap_docnum : null;
+        // Con un solo envío todos comparten documento; solo se separan si alguno salió en un documento distinto.
+        const docPrincipal = docTiendas || especiales.docnums[0] || clientes.docnums[0] || null;
+        const docsEspeciales = especiales.docnums.filter(d => d !== docPrincipal);
+        const docsClientes = clientes.docnums.filter(d => d !== docPrincipal);
+        const documentos = [
+            docPrincipal,
+            docsEspeciales.length > 0 ? `especiales: ${docsEspeciales.join(', ')}` : null,
+            docsClientes.length > 0 ? `clientes: ${docsClientes.join(', ')}` : null
+        ].filter(Boolean).join(' · ') || null;
 
         const ticketExistente = await TicketTrasladoModel.findOne({
             where: { tipo_pedido: 'POLLO', ruta_id, fecha }
@@ -2529,19 +2615,19 @@ async function generarTicketPollo(req, res) {
             : null;
 
         construirPdfTicket(res, {
-            nombreRuta: cabecera.nombre_ruta,
+            nombreRuta: ruta.nombre_ruta,
             tipoPedido: 'POLLO',
             fecha,
             whsOrigen: ruta.whs_code_origen,
             whsDestino: ruta.whs_code_destino,
-            camionPlaca: cabecera.camion_placa,
-            pilotoNombre: cabecera.piloto_nombre,
-            sapDocnum: cabecera.sap_docnum,
+            camionPlaca: origen.camion_placa,
+            pilotoNombre: origen.piloto_nombre,
+            sapDocnum: documentos,
             carga: calcularCarga(lineas),
             lineas,
             firmaAdmin,
             firmaPiloto,
-            nombreArchivo: `ticket_pollo_${cabecera.nombre_ruta}_${fecha}.pdf`
+            nombreArchivo: `ticket_pollo_${ruta.nombre_ruta}_${fecha}.pdf`
         });
     } catch (error) {
         return res.status(500).json({
@@ -2768,7 +2854,12 @@ async function generarResumenRutaPollo(req, res) {
             attributes: ['id', 'codigo_tienda', 'nombre_tienda', 'estado']
         });
 
-        if (cabeceras.length === 0) {
+        // Pedidos de clientes externos de pollo artesano en la misma ruta: una columna por cliente.
+        const clientes = req.query.incluir_clientes === '1' ? await datosClientesResumenRuta(ruta_id, fecha) : null;
+        // Pedidos especiales de la ruta: una columna por pedido, junto a las tiendas (siempre van en el mismo camión).
+        const especiales = await datosEspecialesResumenRuta(ruta_id, fecha);
+
+        if (cabeceras.length === 0 && !(clientes && clientes.hayPedidos) && !especiales.hayPedidos) {
             return res.status(404).json({ error: 'No hay pedidos para esta ruta y fecha', success: false });
         }
 
@@ -2820,6 +2911,42 @@ async function generarResumenRutaPollo(req, res) {
             articulo.cantidadPorTienda.set(codigoTienda, actual + Number(d.cantidad_asignada));
         }
 
+        // Los especiales van después de las tiendas, cada uno con su columna "(especial)".
+        tiendas.push(...especiales.columnas.map(c => ({ ...c, pedidoIds: [] })));
+
+        for (const c of especiales.cantidades) {
+            if (!articulosPorCodigo.has(c.codigo_producto)) {
+                articulosPorCodigo.set(c.codigo_producto, {
+                    codigo_producto: c.codigo_producto,
+                    nombre_producto: c.nombre_producto,
+                    unidad_medida: c.unidad_medida,
+                    cantidadPorTienda: new Map()
+                });
+            }
+
+            const articulo = articulosPorCodigo.get(c.codigo_producto);
+            articulo.cantidadPorTienda.set(c.clave, (articulo.cantidadPorTienda.get(c.clave) || 0) + c.cantidad);
+        }
+
+        if (clientes) {
+            // Los clientes van después de las tiendas, cada uno con su columna.
+            tiendas.push(...clientes.columnas.map(c => ({ ...c, pedidoIds: [] })));
+
+            for (const c of clientes.cantidades) {
+                if (!articulosPorCodigo.has(c.codigo_producto)) {
+                    articulosPorCodigo.set(c.codigo_producto, {
+                        codigo_producto: c.codigo_producto,
+                        nombre_producto: c.nombre_producto,
+                        unidad_medida: c.unidad_medida,
+                        cantidadPorTienda: new Map()
+                    });
+                }
+
+                const articulo = articulosPorCodigo.get(c.codigo_producto);
+                articulo.cantidadPorTienda.set(c.clave, (articulo.cantidadPorTienda.get(c.clave) || 0) + c.cantidad);
+            }
+        }
+
         const articulos = [...articulosPorCodigo.values()]
             .sort((a, b) => (a.codigo_producto || '').localeCompare(b.codigo_producto || ''));
 
@@ -2830,7 +2957,9 @@ async function generarResumenRutaPollo(req, res) {
             });
         }
 
-        const yaEnviada = cabeceras.some(c => ['EN_TRANSITO', 'ENTREGADO', 'ENTREGADO_PARCIAL'].includes(c.estado));
+        const yaEnviada = cabeceras.some(c => ['EN_TRANSITO', 'ENTREGADO', 'ENTREGADO_PARCIAL'].includes(c.estado))
+            || !!(clientes && clientes.yaEnviada)
+            || especiales.yaEnviada;
 
         const carga = calcularCarga(articulos.map(a => ({
             codigo_producto: a.codigo_producto,
@@ -2877,11 +3006,18 @@ function construirPdfResumenRuta(res, { nombreRuta, fecha, preliminar, carga = n
     const anchoFijo = anchoCodigo + anchoNombre + anchoUnidad;
     const MAX_TIENDAS_POR_PAGINA = 12;
 
+    // Las tiendas van primero y los clientes externos aparte, en sus propias páginas con un rótulo.
     const grupos = [];
-    for (let i = 0; i < tiendas.length; i += MAX_TIENDAS_POR_PAGINA) {
-        grupos.push(tiendas.slice(i, i + MAX_TIENDAS_POR_PAGINA));
+    const soloTiendas = tiendas.filter(t => !t.es_cliente);
+    const soloClientes = tiendas.filter(t => t.es_cliente);
+    for (let i = 0; i < soloTiendas.length; i += MAX_TIENDAS_POR_PAGINA) {
+        grupos.push(soloTiendas.slice(i, i + MAX_TIENDAS_POR_PAGINA));
+    }
+    for (let i = 0; i < soloClientes.length; i += MAX_TIENDAS_POR_PAGINA) {
+        grupos.push(soloClientes.slice(i, i + MAX_TIENDAS_POR_PAGINA));
     }
     if (grupos.length === 0) grupos.push([]);
+    const textoColumna = t => (t.es_cliente && t.referencia ? `${t.nombre_tienda}\n(Ref: ${t.referencia})` : t.nombre_tienda);
 
     const anchoDisponibleTiendas = doc.page.width - doc.page.margins.left - doc.page.margins.right - anchoFijo - anchoTotal;
     const startX = doc.page.margins.left;
@@ -2893,12 +3029,21 @@ function construirPdfResumenRuta(res, { nombreRuta, fecha, preliminar, carga = n
         doc.fillColor('#000000');
         doc.moveDown(0.6);
 
+        if (grupoTiendas.some(t => t.es_cliente)) {
+            doc.fontSize(9).font('Helvetica-Bold').fillColor('#6D28D9')
+                .text('PEDIDOS DE CLIENTES EXTERNOS (se adjunta tienda de referencia)', { align: 'center' });
+            doc.fillColor('#000000');
+            doc.moveDown(0.4);
+        }
+
         const anchoTienda = grupoTiendas.length > 0 ? anchoDisponibleTiendas / grupoTiendas.length : anchoDisponibleTiendas;
-        const colCodigo = startX;
-        const colNombre = colCodigo + anchoCodigo;
-        const colUnidad = colNombre + anchoNombre;
-        const colsTiendas = grupoTiendas.map((_, i) => colUnidad + anchoUnidad + i * anchoTienda);
-        const colTotal = colUnidad + anchoUnidad + grupoTiendas.length * anchoTienda;
+        const columnas = columnasContiguas(startX, [
+            { ancho: anchoCodigo },
+            { ancho: anchoNombre },
+            { ancho: anchoUnidad },
+            ...grupoTiendas.map(() => ({ ancho: anchoTienda, alinear: 'center' })),
+            { ancho: anchoTotal, alinear: 'center', negrita: true }
+        ]);
 
         const yEncabezado = doc.y;
         doc.font('Helvetica-Bold').fontSize(8);
@@ -2906,57 +3051,54 @@ function construirPdfResumenRuta(res, { nombreRuta, fecha, preliminar, carga = n
         doc.text('Nombre', colNombre, yEncabezado, { width: anchoNombre });
         doc.text('Unidad', colUnidad, yEncabezado, { width: anchoUnidad });
         grupoTiendas.forEach((t, i) => {
-            doc.text(t.nombre_tienda, colsTiendas[i], yEncabezado, { width: anchoTienda, align: 'center' });
+            doc.text(textoColumna(t), colsTiendas[i], yEncabezado, { width: anchoTienda, align: 'center' });
         });
         doc.text('Total', colTotal, yEncabezado, { width: anchoTotal, align: 'center' });
 
         const alturaEncabezado = Math.max(
             10,
-            ...grupoTiendas.map(t => doc.heightOfString(t.nombre_tienda, { width: anchoTienda }))
+            ...grupoTiendas.map(t => doc.heightOfString(textoColumna(t), { width: anchoTienda }))
         );
         doc.y = yEncabezado + alturaEncabezado + 4;
         doc.moveTo(startX, doc.y).lineTo(colTotal + anchoTotal, doc.y).strokeColor('#999999').stroke();
         doc.moveDown(0.3);
 
         return { colCodigo, colNombre, colUnidad, colsTiendas, colTotal, anchoTienda };
+        const celdasEncabezado = celdasDesdeColumnas(columnas, [
+            'Código', 'Nombre', 'Unidad', ...grupoTiendas.map(t => t.nombre_tienda), 'Total'
+        ]);
+        dibujarCeldasTabla(doc, celdasEncabezado, { fuenteBase: 'Helvetica-Bold', fondo: TABLA_COLOR_FONDO_ENCABEZADO });
+
+        return columnas;
     };
+
+    // Artículos en orden alfabético
+    const articulosOrdenados = ordenarItemsAlfabetico(articulos);
 
     grupos.forEach((grupoTiendas, indiceGrupo) => {
         if (indiceGrupo > 0) doc.addPage();
 
-        let cols = dibujarEncabezado(grupoTiendas);
-        doc.font('Helvetica').fontSize(8);
+        let columnas = dibujarEncabezado(grupoTiendas);
 
-        articulos.forEach(articulo => {
-            if (doc.y > doc.page.height - doc.page.margins.bottom - 20) {
+        articulosOrdenados.forEach(articulo => {
+            const total = [...articulo.cantidadPorTienda.values()].reduce((a, b) => a + b, 0);
+            const valores = [
+                articulo.codigo_producto,
+                articulo.nombre_producto,
+                articulo.unidad_medida,
+                ...grupoTiendas.map(t => articulo.cantidadPorTienda.get(t.codigo_tienda) || 0),
+                total
+            ];
+            let celdas = celdasDesdeColumnas(columnas, valores);
+
+            // Si la fila no cabe, sigue en hoja nueva con título y encabezado
+            if (doc.y + altoFilaTabla(doc, celdas, 'Helvetica') > doc.page.height - doc.page.margins.bottom) {
                 doc.addPage();
-                cols = dibujarEncabezado(grupoTiendas);
-                doc.font('Helvetica').fontSize(8);
+                columnas = dibujarEncabezado(grupoTiendas);
+                celdas = celdasDesdeColumnas(columnas, valores);
             }
 
-            const y = doc.y;
-            const total = [...articulo.cantidadPorTienda.values()].reduce((a, b) => a + b, 0);
-
-            const alturaFila = Math.max(
-                10,
-                doc.heightOfString(articulo.codigo_producto || '—', { width: anchoCodigo }),
-                doc.heightOfString(articulo.nombre_producto || '—', { width: anchoNombre }),
-                doc.heightOfString(articulo.unidad_medida || '—', { width: anchoUnidad })
-            );
-
-            doc.text(articulo.codigo_producto || '—', cols.colCodigo, y, { width: anchoCodigo });
-            doc.text(articulo.nombre_producto || '—', cols.colNombre, y, { width: anchoNombre });
-            doc.text(articulo.unidad_medida || '—', cols.colUnidad, y, { width: anchoUnidad });
-
-            grupoTiendas.forEach((t, i) => {
-                const cantidad = articulo.cantidadPorTienda.get(t.codigo_tienda) || 0;
-                doc.text(String(cantidad), cols.colsTiendas[i], y, { width: cols.anchoTienda, align: 'center' });
-            });
-
-            doc.font('Helvetica-Bold').text(String(total), cols.colTotal, y, { width: anchoTotal, align: 'center' });
-            doc.font('Helvetica');
-
-            doc.y = y + alturaFila + 4;
+            dibujarCeldasTabla(doc, celdas, { fuenteBase: 'Helvetica' });
         });
     });
 
@@ -2970,8 +3112,10 @@ function construirPdfResumenRuta(res, { nombreRuta, fecha, preliminar, carga = n
 // reporte de detalle sin QR (todas las rutas de una fecha).
 // ------------------------------------------------------------
 function construirBloquesPedido(cabeceras) {
-    return cabeceras.map(cabecera => {
+    const bloques = cabeceras.map(cabecera => {
         const p = cabecera.get({ plain: true });
+        // Los pedidos especiales (tbl_pedido_especial) pueden venir junto a las cabeceras de Pollo.
+        const esEspecial = cabecera instanceof PedidoEspecialModel;
 
         return {
             id_pedido: p.id,
@@ -2979,7 +3123,9 @@ function construirBloquesPedido(cabeceras) {
             ruta_id: p.ruta_id || 'sin_ruta',
             nombre_ruta: p.nombre_ruta || 'Sin ruta asignada',
             nombre_tienda: p.nombre_tienda || p.codigo_tienda,
-            label: p.tipo_pedido === 'ACTIVO_FIJO' ? 'Activo Fijo'
+            es_especial: esEspecial,
+            label: esEspecial ? 'Pedido especial'
+                : p.tipo_pedido === 'ACTIVO_FIJO' ? 'Activo Fijo'
                 : p.tipo_pedido === 'INSUMOS' ? 'Insumos'
                 : p.tipo_pedido === TIPO_PEDIDO_VERDURA ? 'Verduras'
                 : null,
@@ -2992,6 +3138,7 @@ function construirBloquesPedido(cabeceras) {
             sap_delivery_docnum: p.sap_delivery_docnum,
             sap_entry_docentry: p.sap_entry_docentry,
             sap_entry_docnum: p.sap_entry_docnum,
+            fecha_pedido: p.fecha_pedido,
             items: p.detalle.map(d => ({
                 codigo_producto: d.codigo_producto,
                 nombre_producto: d.descripcion_producto,
@@ -3005,6 +3152,29 @@ function construirBloquesPedido(cabeceras) {
             }))
         };
     });
+
+    // Pollo: los pedidos de clientes externos (incluir_clientes=1) viajan en `bloquesExtra` y se muestran junto a las tiendas.
+    const todos = cabeceras.bloquesExtra ? [...bloques, ...cabeceras.bloquesExtra] : bloques;
+
+    // Los artículos de cada pedido van en orden alfabético (PDF y Excel)
+    return todos.map(bloque => ({ ...bloque, items: ordenarItemsAlfabetico(bloque.items) }));
+}
+
+// Orden alfabético por nombre del artículo, sin distinguir mayúsculas ni
+// tildes; si dos se llaman igual, por código.
+// campoNombre: 'nombre_producto' en bloques/resúmenes, 'descripcion_producto' en el ticket.
+function compararArticulosAlfabetico(a, b, campoNombre = 'nombre_producto') {
+    return (a[campoNombre] || '').localeCompare(b[campoNombre] || '', 'es', { sensitivity: 'base' })
+        || (a.codigo_producto || '').localeCompare(b.codigo_producto || '');
+}
+
+function ordenarItemsAlfabetico(items, campoNombre = 'nombre_producto') {
+    return [...(items || [])].sort((a, b) => compararArticulosAlfabetico(a, b, campoNombre));
+}
+
+// Hay pedidos de clientes para el reporte aunque no haya ninguna cabecera de tienda.
+function hayBloquesExtra(cabeceras) {
+    return !!(cabeceras.bloquesExtra && cabeceras.bloquesExtra.length > 0);
 }
 
 // Agrupa bloques (ya armados por construirBloquesPedido) por ruta, para el
@@ -3029,11 +3199,43 @@ async function construirBloquesQr(cabeceras) {
     const bloques = construirBloquesPedido(cabeceras);
 
     for (const bloque of bloques) {
-        const qrPayload = JSON.stringify({ id_pedido: bloque.id_pedido, serie: bloque.numero_pedido, nombre_tienda: bloque.nombre_tienda });
+        // Los clientes externos no se recepcionan con QR: salen en la hoja con su línea de firma, sin código.
+        if (bloque.es_cliente) continue;
+
+        // Los pedidos especiales llevan además tipo 'ESPECIAL' (su pedido está en tbl_pedido_especial).
+        const qrPayload = JSON.stringify({
+            id_pedido: bloque.id_pedido,
+            serie: bloque.numero_pedido,
+            nombre_tienda: bloque.nombre_tienda,
+            ...(bloque.es_especial ? { tipo: 'ESPECIAL' } : {})
+        });
         bloque.qrBuffer = await QRCode.toBuffer(qrPayload, { margin: 1, width: 160 });
     }
 
     return bloques;
+}
+
+// Cada cliente externo va justo debajo del pedido de su tienda de referencia (por código de tienda). Si no tiene tienda de
+// referencia, o esa tienda no tiene pedido ese día, queda al final.
+function clientesBajoSuTienda(bloques) {
+    const tiendas = bloques.filter(b => !b.es_cliente);
+    const clientes = bloques.filter(b => b.es_cliente);
+    const sueltos = [];
+    const porTienda = new Map();
+
+    for (const cliente of clientes) {
+        const tienda = cliente.codigo_tienda ? tiendas.find(t => t.codigo_tienda === cliente.codigo_tienda) : null;
+
+        if (!tienda) {
+            sueltos.push(cliente);
+            continue;
+        }
+
+        if (!porTienda.has(tienda)) porTienda.set(tienda, []);
+        porTienda.get(tienda).push(cliente);
+    }
+
+    return [...tiendas.flatMap(t => [t, ...(porTienda.get(t) || [])]), ...sueltos];
 }
 
 // Dibuja el PDF de generarQrsRutaPollo/generarQrsRutaInsumos: carta vertical,
@@ -3057,14 +3259,29 @@ function dibujarPdfQrsRuta(res, { nombreRuta, fecha, bloques, carga = null, nomb
     const anchoDif = 70;
     const anchoNombre = anchoUtil - anchoCodigo - anchoPedido - anchoEnviado - anchoDif;
 
+    // Tabla con bordes de cada pedido
+    const columnas = columnasContiguas(startX, [
+        { ancho: anchoCodigo },
+        { ancho: anchoNombre },
+        { ancho: anchoPedido, alinear: 'center' },
+        { ancho: anchoEnviado, alinear: 'center' },
+        { ancho: anchoDif, alinear: 'center' }
+    ]);
+    const dibujarEncabezadoArticulos = () => {
+        const celdas = celdasDesdeColumnas(columnas, ['Código', 'Artículo', 'Pedido', 'Enviado', COLUMNA_NO_ENVIADO]);
+        dibujarCeldasTabla(doc, celdas, { fuenteBase: 'Helvetica-Bold', fondo: TABLA_COLOR_FONDO_ENCABEZADO });
+    };
+
     doc.fontSize(14).font('Helvetica-Bold').text('Códigos QR de Pedidos', { align: 'center' });
     doc.fontSize(9).font('Helvetica').fillColor('#555555')
         .text(`Ruta: ${nombreRuta || '—'}    Fecha Entrega: ${fecha}${carga && carga.canastas > 0 ? `    ${describirCarga(carga)}` : ''}`, { align: 'center' });
     doc.fillColor('#000000');
     doc.moveDown(0.8);
 
-    bloques.forEach((bloque) => {
-        const alturaEstimada = 50 + bloque.items.length * 14 + QR_SIZE + 25;
+    bloques.forEach((bloqueOriginal) => {
+        // Artículos en orden alfabético
+        const bloque = { ...bloqueOriginal, items: ordenarItemsAlfabetico(bloqueOriginal.items) };
+        const alturaEstimada = 50 + bloque.items.length * TABLA_ALTO_FILA_MINIMO + QR_SIZE + 25;
 
         if (doc.y + alturaEstimada > doc.page.height - doc.page.margins.bottom) {
             doc.addPage();
@@ -3077,53 +3294,52 @@ function dibujarPdfQrsRuta(res, { nombreRuta, fecha, bloques, carga = null, nomb
         doc.text(bloque.label ? `${bloque.nombre_tienda} — ${bloque.label}` : bloque.nombre_tienda, startX);
         doc.font('Helvetica').fontSize(8).fillColor('#666666');
         doc.text(`Pedido: ${bloque.numero_pedido}`, startX);
+        // Clientes externos: tienda de referencia y dirección, para que el piloto sepa dónde entregar.
+        if (bloque.es_cliente && bloque.detalles && bloque.detalles.length > 0) {
+            doc.text(bloque.detalles.join('   ·   '), startX, doc.y, { width: anchoUtil });
+        }
         doc.fillColor('#000000');
         doc.moveDown(0.3);
 
-        const colCodigo = startX;
-        const colNombre = colCodigo + anchoCodigo;
-        const colPedido = colNombre + anchoNombre;
-        const colEnviado = colPedido + anchoPedido;
-        const colDif = colEnviado + anchoEnviado;
+        dibujarEncabezadoArticulos();
 
-        const yEncabezado = doc.y;
-        doc.font('Helvetica-Bold').fontSize(8);
-        doc.text('Código', colCodigo, yEncabezado, { width: anchoCodigo });
-        doc.text('Artículo', colNombre, yEncabezado, { width: anchoNombre });
-        doc.text('Pedido', colPedido, yEncabezado, { width: anchoPedido, align: 'center' });
-        doc.text('Enviado', colEnviado, yEncabezado, { width: anchoEnviado, align: 'center' });
-        doc.text(COLUMNA_NO_ENVIADO, colDif, yEncabezado, { width: anchoDif, align: 'center' });
-        doc.y = yEncabezado + 12;
-        doc.moveTo(startX, doc.y).lineTo(startX + anchoUtil, doc.y).strokeColor('#999999').stroke();
-        doc.moveDown(0.2);
-
-        doc.font('Helvetica').fontSize(8);
         bloque.items.forEach((item) => {
-            const diferencia = item.cantidad_solicitada - item.cantidad_asignada;
-            const y = doc.y;
+            const celdas = celdasDesdeColumnas(columnas, [
+                item.codigo_producto,
+                item.nombre_producto,
+                item.cantidad_solicitada,
+                item.cantidad_asignada,
+                item.cantidad_solicitada - item.cantidad_asignada
+            ]);
 
-            doc.text(item.codigo_producto || '—', colCodigo, y, { width: anchoCodigo });
-            doc.text(item.nombre_producto || '—', colNombre, y, { width: anchoNombre });
-            doc.text(String(item.cantidad_solicitada), colPedido, y, { width: anchoPedido, align: 'center' });
-            doc.text(String(item.cantidad_asignada), colEnviado, y, { width: anchoEnviado, align: 'center' });
-            doc.text(String(diferencia), colDif, y, { width: anchoDif, align: 'center' });
+            // Pedido más largo que una hoja: sigue en la siguiente con encabezado
+            if (doc.y + altoFilaTabla(doc, celdas, 'Helvetica') > doc.page.height - doc.page.margins.bottom) {
+                doc.addPage();
+                dibujarEncabezadoArticulos();
+            }
 
-            doc.y = y + 14;
+            dibujarCeldasTabla(doc, celdas, { fuenteBase: 'Helvetica' });
         });
 
         doc.moveDown(0.5);
+        // El QR y la firma van juntos: si ya no caben, pasan a la hoja siguiente
+        if (doc.y + QR_SIZE + 15 > doc.page.height - doc.page.margins.bottom) {
+            doc.addPage();
+        }
         const yQr = doc.y;
-        doc.image(bloque.qrBuffer, startX, yQr, { width: QR_SIZE, height: QR_SIZE });
+
+        // Los clientes no llevan QR: la línea de firma ocupa todo el ancho, en el mismo lugar.
+        if (bloque.qrBuffer) doc.image(bloque.qrBuffer, startX, yQr, { width: QR_SIZE, height: QR_SIZE });
 
         // Línea de firma junto al QR, para que quede como comprobante físico
         // de que la tienda recibió el pedido.
-        const xFirma = startX + QR_SIZE + 25;
-        const anchoFirma = anchoUtil - QR_SIZE - 25;
+        const xFirma = bloque.qrBuffer ? startX + QR_SIZE + 25 : startX;
+        const anchoFirma = bloque.qrBuffer ? anchoUtil - QR_SIZE - 25 : anchoUtil;
         const yLineaFirma = yQr + QR_SIZE - 22;
 
         doc.moveTo(xFirma, yLineaFirma).lineTo(xFirma + anchoFirma, yLineaFirma).strokeColor('#000000').stroke();
         doc.font('Helvetica').fontSize(8).fillColor('#000000');
-        doc.text('Firma de Recepción de Tienda', xFirma, yLineaFirma + 4, { width: anchoFirma });
+        doc.text(bloque.es_cliente ? 'Firma de Recepción del Cliente' : 'Firma de Recepción de Tienda', xFirma, yLineaFirma + 4, { width: anchoFirma });
 
         doc.y = yQr + QR_SIZE + 15;
     });
@@ -3165,8 +3381,7 @@ function calcularResumenGeneral(rutasConBloques) {
         }
     }
 
-    return Array.from(totalesPorCodigo.values())
-        .sort((a, b) => (a.codigo_producto || '').localeCompare(b.codigo_producto || ''));
+    return Array.from(totalesPorCodigo.values()).sort(compararArticulosAlfabetico);
 }
 
 // ------------------------------------------------------------
@@ -3181,7 +3396,8 @@ const ETIQUETAS_ESTADO_PEDIDO = {
     EN_TRANSITO: { texto: 'En ruta', color: '#1d4ed8' },
     RECIBIDO: { texto: 'Sin enviar', color: '#6b7280' },
     VALIDADO: { texto: 'Sin enviar', color: '#6b7280' },
-    ERROR_ENVIO_SAP: { texto: 'Error de envío a SAP', color: '#b91c1c' }
+    ERROR_ENVIO_SAP: { texto: 'Error de envío a SAP', color: '#b91c1c' },
+    [ESTADO_NO_ENTREGADO]: { texto: 'No entregado', color: '#b91c1c' }
 };
 
 function etiquetaEstadoPedido(estado) {
@@ -3192,6 +3408,12 @@ function etiquetaEstadoPedido(estado) {
 // pedido del reporte ya está entregado (total o parcial).
 function reporteTieneEntregas(rutasConBloques) {
     return rutasConBloques.some(r => r.bloques.some(b => ESTADOS_ENTREGADO.includes(b.estado)));
+}
+
+// Pedidos NO_ENTREGADO del reporte, tal cual vienen en los bloques (ya traen
+// nombre_ruta y fecha_requerida). Van en su propia sección/hoja del reporte.
+function pedidosNoEntregados(rutasConBloques) {
+    return rutasConBloques.flatMap(r => r.bloques.filter(b => b.estado === ESTADO_NO_ENTREGADO));
 }
 
 // "2 Entregado · 1 Entregado parcial · 5 En ruta"
@@ -3256,61 +3478,136 @@ function crearLayoutTabla(doc, mostrarRecibido) {
     };
 }
 
-function dibujarEncabezadoTabla(doc, L) {
-    const y = doc.y;
-    const encabezados = [
-        ['Pedido', L.colPedido],
-        ['Enviado', L.colEnviado],
-        ...(L.mostrarRecibido ? [['Recibido', L.colRecibido]] : []),
-        [COLUMNA_NO_ENVIADO, L.colNoEnviado],
-        ...(L.mostrarRecibido ? [
-            [COLUMNA_NO_RECIBIDO_VS_PEDIDO, L.colNoRecibidoVsPedido],
-            [COLUMNA_NO_RECIBIDO_VS_ENVIADO, L.colNoRecibidoVsEnviado]
-        ] : [])
+// Tablas de artículos con bordes en cada celda (reportes de detalle y de
+// pedidos en tránsito). El encabezado lleva fondo gris y se repite arriba de
+// la hoja cuando una tabla continúa en la página siguiente.
+const TABLA_PADDING = 3;
+const TABLA_COLOR_BORDE = '#9ca3af';
+const TABLA_COLOR_FONDO_ENCABEZADO = '#e5e7eb';
+const TABLA_ALTO_FILA_MINIMO = 15;
+
+// Celdas de una fila en orden: [{ x, ancho, texto, alinear, negrita }]
+function celdasTabla(L, valores) {
+    const celdas = [
+        { x: L.colCodigo, ancho: L.anchoCodigo, texto: valores.codigo, alinear: 'left' },
+        { x: L.colNombre, ancho: L.anchoNombre, texto: valores.nombre, alinear: 'left' },
+        { x: L.colPedido, ancho: L.anchoNum, texto: valores.pedido, negrita: valores.negritaPedido },
+        { x: L.colEnviado, ancho: L.anchoNum, texto: valores.enviado }
     ];
+    if (L.mostrarRecibido) celdas.push({ x: L.colRecibido, ancho: L.anchoNum, texto: valores.recibido });
+    celdas.push({ x: L.colNoEnviado, ancho: L.anchoNum, texto: valores.noEnviado });
+    if (L.mostrarRecibido) {
+        celdas.push({ x: L.colNoRecibidoVsPedido, ancho: L.anchoNum, texto: valores.noRecibidoVsPedido });
+        celdas.push({ x: L.colNoRecibidoVsEnviado, ancho: L.anchoNum, texto: valores.noRecibidoVsEnviado });
+    }
+    return celdas.map(c => ({ alinear: 'center', negrita: false, ...c, texto: String(c.texto) }));
+}
 
-    doc.font('Helvetica-Bold').fontSize(8).fillColor('#000000');
+function altoFilaTabla(doc, celdas, fuenteBase, tamano = 8) {
+    let alto = 0;
+    celdas.forEach((c) => {
+        doc.font(c.negrita ? 'Helvetica-Bold' : fuenteBase).fontSize(tamano);
+        alto = Math.max(alto, doc.heightOfString(c.texto, { width: c.ancho - TABLA_PADDING * 2, align: c.alinear }));
+    });
+    return Math.max(TABLA_ALTO_FILA_MINIMO, Math.ceil(alto) + TABLA_PADDING * 2);
+}
 
-    // Los nombres de las diferencias pueden ocupar 2 líneas: el alto del
-    // encabezado es el del texto más alto.
-    const altoEncabezado = Math.max(
-        10,
-        ...encabezados.map(([texto]) => doc.heightOfString(texto, { width: L.anchoNum, align: 'center' }))
-    );
+// Celdas a partir de columnas [{ x, ancho, alinear, negrita }] y los valores
+// de la fila en el mismo orden. Para tablas con columnas propias (ticket,
+// resumen de ruta, QRs).
+function celdasDesdeColumnas(columnas, valores) {
+    return columnas.map((c, i) => ({
+        x: c.x,
+        ancho: c.ancho,
+        texto: valores[i] === null || valores[i] === undefined || valores[i] === '' ? '—' : String(valores[i]),
+        alinear: c.alinear || 'left',
+        negrita: !!c.negrita
+    }));
+}
 
-    doc.text('Código', L.colCodigo, y, { width: L.anchoCodigo });
-    doc.text('Artículo', L.colNombre, y, { width: L.anchoNombre });
-    encabezados.forEach(([texto, x]) => {
-        doc.text(texto, x, y, { width: L.anchoNum, align: 'center' });
+// Columnas pegadas una a otra desde x: [{ ancho, alinear, negrita }] -> con x
+function columnasContiguas(x, columnas) {
+    let actual = x;
+    return columnas.map((c) => {
+        const columna = { ...c, x: actual };
+        actual += c.ancho;
+        return columna;
+    });
+}
+
+// Dibuja una fila de celdas con borde en la posición actual y baja doc.y.
+function dibujarCeldasTabla(doc, celdas, { fuenteBase, fondo = null, tamano = 8 }) {
+    const y = doc.y;
+    const alto = altoFilaTabla(doc, celdas, fuenteBase, tamano);
+    const xInicio = celdas[0].x;
+    const ultima = celdas[celdas.length - 1];
+    const anchoTotal = ultima.x + ultima.ancho - xInicio;
+
+    doc.save();
+    if (fondo) {
+        doc.rect(xInicio, y, anchoTotal, alto).fillColor(fondo).fill();
+    }
+    doc.lineWidth(0.5).strokeColor(TABLA_COLOR_BORDE);
+    celdas.forEach((c) => doc.rect(c.x, y, c.ancho, alto).stroke());
+    doc.restore();
+
+    doc.fillColor('#000000');
+    celdas.forEach((c) => {
+        doc.font(c.negrita ? 'Helvetica-Bold' : fuenteBase).fontSize(tamano);
+        doc.text(c.texto, c.x + TABLA_PADDING, y + TABLA_PADDING, {
+            width: c.ancho - TABLA_PADDING * 2,
+            align: c.alinear
+        });
     });
 
-    doc.y = y + altoEncabezado + 2;
-    doc.moveTo(L.startX, doc.y).lineTo(L.startX + L.anchoUtil, doc.y).strokeColor('#999999').stroke();
-    doc.moveDown(0.2);
+    doc.x = xInicio;
+    doc.y = y + alto;
+}
+
+function dibujarEncabezadoTabla(doc, L) {
+    const celdas = celdasTabla(L, {
+        codigo: 'Código',
+        nombre: 'Artículo',
+        pedido: 'Pedido',
+        enviado: 'Enviado',
+        recibido: 'Recibido',
+        noEnviado: COLUMNA_NO_ENVIADO,
+        noRecibidoVsPedido: COLUMNA_NO_RECIBIDO_VS_PEDIDO,
+        noRecibidoVsEnviado: COLUMNA_NO_RECIBIDO_VS_ENVIADO
+    });
+
+    // Que el encabezado no quede solo al pie de la hoja
+    const alto = altoFilaTabla(doc, celdas, 'Helvetica-Bold');
+    if (doc.y + alto + TABLA_ALTO_FILA_MINIMO > doc.page.height - doc.page.margins.bottom) {
+        doc.addPage();
+    }
+
+    dibujarCeldasTabla(doc, celdas, { fuenteBase: 'Helvetica-Bold', fondo: TABLA_COLOR_FONDO_ENCABEZADO });
 }
 
 function dibujarFilaTabla(doc, L, { codigo, nombre, pedido, enviado, recibido, negritaPedido }) {
-    const y = doc.y;
     const texto = (valor) => (valor === null || valor === undefined ? '—' : String(valor));
     const dif = calcularDiferencias({ pedido, enviado, recibido });
 
-    doc.font('Helvetica').fontSize(8).fillColor('#000000');
-    doc.text(codigo || '—', L.colCodigo, y, { width: L.anchoCodigo });
-    doc.text(nombre || '—', L.colNombre, y, { width: L.anchoNombre });
-    doc.font(negritaPedido ? 'Helvetica-Bold' : 'Helvetica');
-    doc.text(String(pedido), L.colPedido, y, { width: L.anchoNum, align: 'center' });
-    doc.font('Helvetica');
-    doc.text(String(enviado), L.colEnviado, y, { width: L.anchoNum, align: 'center' });
-    if (L.mostrarRecibido) {
-        doc.text(texto(recibido), L.colRecibido, y, { width: L.anchoNum, align: 'center' });
-    }
-    doc.text(String(dif.noEnviado), L.colNoEnviado, y, { width: L.anchoNum, align: 'center' });
-    if (L.mostrarRecibido) {
-        doc.text(texto(dif.noRecibidoVsPedido), L.colNoRecibidoVsPedido, y, { width: L.anchoNum, align: 'center' });
-        doc.text(texto(dif.noRecibidoVsEnviado), L.colNoRecibidoVsEnviado, y, { width: L.anchoNum, align: 'center' });
+    const celdas = celdasTabla(L, {
+        codigo: codigo || '—',
+        nombre: nombre || '—',
+        pedido,
+        enviado,
+        recibido: texto(recibido),
+        noEnviado: dif.noEnviado,
+        noRecibidoVsPedido: texto(dif.noRecibidoVsPedido),
+        noRecibidoVsEnviado: texto(dif.noRecibidoVsEnviado),
+        negritaPedido
+    });
+
+    // Si la fila no cabe, la tabla sigue en la hoja siguiente con su encabezado
+    if (doc.y + altoFilaTabla(doc, celdas, 'Helvetica') > doc.page.height - doc.page.margins.bottom) {
+        doc.addPage();
+        dibujarEncabezadoTabla(doc, L);
     }
 
-    doc.y = y + 14;
+    dibujarCeldasTabla(doc, celdas, { fuenteBase: 'Helvetica' });
 }
 
 function bloqueTieneDocsSap(bloque) {
@@ -3320,7 +3617,8 @@ function bloqueTieneDocsSap(bloque) {
 
 function alturaEstimadaBloque(bloque, { mostrarDocsSap, lineasExtra = 0 }) {
     const docsSap = mostrarDocsSap && bloqueTieneDocsSap(bloque) ? 30 : 0;
-    return 40 + lineasExtra * 11 + docsSap + bloque.items.length * 14;
+    // Filas de la tabla con borde: ~15 pt cada una (más si el nombre ocupa 2 líneas)
+    return 40 + (lineasExtra + (bloque.detalles ? bloque.detalles.length : 0)) * 11 + docsSap + bloque.items.length * TABLA_ALTO_FILA_MINIMO;
 }
 
 // Encabezado de un pedido: tienda (+ tipo), estado a la derecha, número de
@@ -3347,7 +3645,7 @@ function dibujarEncabezadoBloque(doc, L, bloque, { mostrarEstado, mostrarDocsSap
     doc.font('Helvetica').fontSize(8).fillColor('#666666');
     doc.text(`Pedido: ${bloque.numero_pedido}`, L.startX, doc.y, { width: L.anchoUtil });
 
-    detalles.forEach((linea) => {
+    [...detalles, ...(bloque.detalles || [])].forEach((linea) => {
         doc.text(linea, L.startX, doc.y, { width: L.anchoUtil });
     });
 
@@ -3391,11 +3689,8 @@ function dibujarResumenGeneral(doc, L, resumenGeneral, mensajeVacio) {
 
     dibujarEncabezadoTabla(doc, L);
 
+    // dibujarFilaTabla ya salta de hoja (repitiendo el encabezado) si no cabe
     resumenGeneral.forEach((total) => {
-        if (doc.y + 14 > doc.page.height - doc.page.margins.bottom) {
-            doc.addPage();
-        }
-
         dibujarFilaTabla(doc, L, {
             codigo: total.codigo_producto,
             nombre: total.nombre_producto,
@@ -3459,13 +3754,61 @@ function dibujarRutasConBloques(doc, L, rutasConBloques, { conEntregas, conCarga
     });
 }
 
+// Sección "Pedidos no entregados" al final de los PDF de detalle: un bloque
+// por pedido NO_ENTREGADO (bloques de pedidosNoEntregados) con su ruta, fecha,
+// piloto y camión, y su tabla de artículos (Pedido / Enviado / No enviado).
+// Si no hay ninguno no se dibuja nada.
+function dibujarSeccionNoEntregados(doc, noEntregados = []) {
+    if (noEntregados.length === 0) return;
+
+    const L = crearLayoutTabla(doc, false);
+    const { startX, anchoUtil } = L;
+
+    if (doc.y > doc.page.margins.top + 1) doc.addPage();
+
+    doc.font('Helvetica-Bold').fontSize(12).fillColor('#b91c1c');
+    doc.text('Pedidos no entregados', startX);
+    doc.moveTo(startX, doc.y + 2).lineTo(startX + anchoUtil, doc.y + 2).strokeColor('#b91c1c').stroke();
+    doc.moveDown(0.3);
+    doc.font('Helvetica').fontSize(9).fillColor('#555555')
+        .text(`Total: ${noEntregados.length} pedido${noEntregados.length !== 1 ? 's' : ''} no entregado${noEntregados.length !== 1 ? 's' : ''}`, startX);
+    doc.fillColor('#000000');
+    doc.moveDown(0.6);
+
+    noEntregados.forEach((bloque) => {
+        const detalles = [
+            `Ruta: ${bloque.nombre_ruta}    Fecha de entrega: ${String(bloque.fecha_requerida || '—').slice(0, 10)}`,
+            `Piloto: ${bloque.piloto_nombre || 'Sin asignar'}    Camión: ${bloque.camion_placa || 'Sin asignar'}`
+        ];
+
+        if (doc.y + alturaEstimadaBloque(bloque, { mostrarDocsSap: false, lineasExtra: detalles.length }) > doc.page.height - doc.page.margins.bottom) {
+            doc.addPage();
+        }
+
+        dibujarEncabezadoBloque(doc, L, bloque, { mostrarEstado: true, mostrarDocsSap: false, detalles });
+        dibujarEncabezadoTabla(doc, L);
+
+        bloque.items.forEach((item) => {
+            dibujarFilaTabla(doc, L, {
+                codigo: item.codigo_producto,
+                nombre: item.nombre_producto,
+                pedido: item.cantidad_solicitada,
+                enviado: item.cantidad_asignada,
+                recibido: item.cantidad_recibida
+            });
+        });
+
+        doc.moveDown(0.6);
+    });
+}
+
 // Dibuja el PDF del reporte de pedidos por RANGO de fechas (búsqueda
 // avanzada). Es un documento distinto al de una sola fecha: primero un
 // resumen general de todo el rango y luego una sección por fecha de entrega,
 // cada una en hoja nueva, con sus rutas y pedidos. Solo el de verduras lleva
 // "tiendas sin pedido", por semana y por jueves/viernes (faltantesPorSemana).
 // fechas: [{ fecha, rutasConBloques }] ordenadas por fecha.
-function dibujarPdfDetalleRango(res, { fechaDesde, fechaHasta, fechas, nombreArchivo, descripcionFiltros, conCarga = false, faltantesPorSemana = null }) {
+function dibujarPdfDetalleRango(res, { fechaDesde, fechaHasta, fechas, nombreArchivo, descripcionFiltros, conCarga = false, faltantesPorSemana = null, noEntregados = [] }) {
     const doc = new PDFDocument({ margin: 40, size: 'LETTER' });
 
     res.setHeader('Content-Type', 'application/pdf');
@@ -3504,6 +3847,8 @@ function dibujarPdfDetalleRango(res, { fechaDesde, fechaHasta, fechas, nombreArc
         dibujarRutasConBloques(doc, L, rutasConBloques, { conEntregas, conCarga });
     });
 
+    dibujarSeccionNoEntregados(doc, noEntregados);
+
     if (faltantesPorSemana) {
         dibujarFaltantesPorSemana(doc, L, faltantesPorSemana);
     }
@@ -3520,7 +3865,7 @@ function dibujarPdfDetalleRango(res, { fechaDesde, fechaHasta, fechas, nombreArc
 // (incluso antes de procesar cualquier ruta).
 // Si al menos un pedido ya está ENTREGADO/ENTREGADO_PARCIAL, se agregan la
 // columna "Recibido", el estado de cada pedido y sus documentos de SAP.
-function dibujarPdfDetallePorRuta(res, { fecha, rutasConBloques, nombreArchivo, descripcionFiltros, faltantes = [], conCarga = false }) {
+function dibujarPdfDetallePorRuta(res, { fecha, rutasConBloques, nombreArchivo, descripcionFiltros, faltantes = [], conCarga = false, noEntregados = [] }) {
     const doc = new PDFDocument({ margin: 40, size: 'LETTER' });
 
     res.setHeader('Content-Type', 'application/pdf');
@@ -3551,6 +3896,8 @@ function dibujarPdfDetallePorRuta(res, { fecha, rutasConBloques, nombreArchivo, 
 
     dibujarRutasConBloques(doc, L, rutasConBloques, { conEntregas, conCarga });
 
+    dibujarSeccionNoEntregados(doc, noEntregados);
+
     // Con filtro de producto la sección de tiendas sin pedido no aplica.
     if (faltantes === null) {
         doc.end();
@@ -3558,9 +3905,9 @@ function dibujarPdfDetallePorRuta(res, { fecha, rutasConBloques, nombreArchivo, 
     }
 
     // Tiendas asignadas a las rutas del reporte que no hicieron pedido esa
-    // fecha, por división y por ruta. Sin rutas con pedidos ya estamos en una
-    // hoja nueva (la del salto de arriba), así que no se agrega otra.
-    if (rutasConBloques.length > 0) doc.addPage();
+    // fecha, por división y por ruta. Si no se dibujó nada después del salto
+    // de arriba se sigue al inicio de una hoja en blanco, no se agrega otra
+    if (doc.y > doc.page.margins.top + 1) doc.addPage();
 
     doc.font('Helvetica-Bold').fontSize(12).fillColor('#2183AE');
     doc.text('Tiendas sin pedido para esta fecha', startX);
@@ -3668,7 +4015,7 @@ function dibujarPdfEnTransito(res, { secciones, viajes = [], tituloTipo, nombreA
         if (indice > 0) doc.addPage();
 
         doc.font('Helvetica-Bold').fontSize(13).fillColor('#2183AE');
-        doc.text(`División ${seccion.division}  (${seccion.bloques.length} pedido${seccion.bloques.length !== 1 ? 's' : ''})`, L.startX);
+        doc.text(`${seccion.titulo || `División ${seccion.division}`}  (${seccion.bloques.length} pedido${seccion.bloques.length !== 1 ? 's' : ''})`, L.startX);
         doc.fillColor('#000000');
         doc.moveTo(L.startX, doc.y + 2).lineTo(L.startX + L.anchoUtil, doc.y + 2).strokeColor('#2183AE').stroke();
         doc.moveDown(0.6);
@@ -4032,7 +4379,7 @@ async function responderReporteDetalleRango(res, { tipo, formato, fecha, fechaHa
     const hayFaltantes = !!faltantesPorSemana &&
         faltantesPorSemana.some(s => s.dias.some(d => d.faltantes.length > 0));
 
-    if (cabeceras.length === 0 && !hayFaltantes) {
+    if (cabeceras.length === 0 && !hayFaltantes && !hayBloquesExtra(cabeceras)) {
         return res.status(404).json({
             error: 'No hay pedidos para esos filtros en el rango de fechas',
             success: false
@@ -4041,6 +4388,7 @@ async function responderReporteDetalleRango(res, { tipo, formato, fecha, fechaHa
 
     const fechas = agruparBloquesPorFecha(construirBloquesPedido(cabeceras));
     const todasLasRutas = fechas.flatMap(f => f.rutasConBloques);
+    const noEntregados = pedidosNoEntregados(todasLasRutas);
 
     if (formato === 'excel') {
         const libro = construirExcelDetalleRango({
@@ -4054,7 +4402,8 @@ async function responderReporteDetalleRango(res, { tipo, formato, fecha, fechaHa
             resumenEstados: resumenEstadosPedidos(todasLasRutas),
             etiquetaEstado: etiquetaEstadoPedido,
             conCarga,
-            faltantesPorSemana
+            faltantesPorSemana,
+            noEntregados
         });
 
         return enviarLibroExcel(res, libro, `${nombreBase}.xlsx`);
@@ -4067,6 +4416,7 @@ async function responderReporteDetalleRango(res, { tipo, formato, fecha, fechaHa
         descripcionFiltros,
         conCarga,
         faltantesPorSemana,
+        noEntregados,
         nombreArchivo: `${nombreBase}.pdf`
     });
 }
@@ -4076,7 +4426,7 @@ async function responderReporteDetalleRango(res, { tipo, formato, fecha, fechaHa
 // faltantes === null significa "sin sección de tiendas sin pedido" (filtro de
 // productos activo).
 async function responderReporteDetalle(res, { tipo, formato, fecha, cabeceras, faltantes, descripcionFiltros, nombreBase, conCarga = false }) {
-    if (cabeceras.length === 0 && (faltantes === null || faltantes.length === 0)) {
+    if (cabeceras.length === 0 && !hayBloquesExtra(cabeceras) && (faltantes === null || faltantes.length === 0)) {
         return res.status(404).json({
             error: 'No hay pedidos ni tiendas asignadas para esos filtros y esta fecha',
             success: false
@@ -4084,6 +4434,7 @@ async function responderReporteDetalle(res, { tipo, formato, fecha, cabeceras, f
     }
 
     const rutasConBloques = agruparBloquesPorRuta(construirBloquesPedido(cabeceras));
+    const noEntregados = pedidosNoEntregados(rutasConBloques);
 
     if (formato === 'excel') {
         const libro = construirExcelDetalle({
@@ -4096,7 +4447,8 @@ async function responderReporteDetalle(res, { tipo, formato, fecha, cabeceras, f
             conEntregas: reporteTieneEntregas(rutasConBloques),
             resumenEstados: resumenEstadosPedidos(rutasConBloques),
             etiquetaEstado: etiquetaEstadoPedido,
-            conCarga
+            conCarga,
+            noEntregados
         });
 
         return enviarLibroExcel(res, libro, `${nombreBase}.xlsx`);
@@ -4108,6 +4460,7 @@ async function responderReporteDetalle(res, { tipo, formato, fecha, cabeceras, f
         descripcionFiltros,
         faltantes,
         conCarga,
+        noEntregados,
         nombreArchivo: `${nombreBase}.pdf`
     });
 }
@@ -4214,13 +4567,22 @@ async function getProductosReporte(req, res) {
 
     try {
         const enCache = cacheProductosReporte.get(tipo_pedido);
+        let productos;
 
         if (enCache && enCache.expira > Date.now()) {
-            return res.json({ success: true, productos: enCache.productos });
+            productos = enCache.productos;
+        } else {
+            productos = await consultarProductosReporte(tipo_pedido);
+            cacheProductosReporte.set(tipo_pedido, { productos, expira: Date.now() + TTL_PRODUCTOS_REPORTE_MS });
         }
 
-        const productos = await consultarProductosReporte(tipo_pedido);
-        cacheProductosReporte.set(tipo_pedido, { productos, expira: Date.now() + TTL_PRODUCTOS_REPORTE_MS });
+        // Pollo con clientes externos: se agregan los productos que ellos han pedido (sin tocar la lista guardada).
+        if (tipo_pedido === 'POLLO' && req.query.incluir_clientes === '1') {
+            const propios = new Set(productos.map(p => p.codigo_producto));
+            const deClientes = (await productosClientesReporte()).filter(p => !propios.has(p.codigo_producto));
+
+            productos = [...productos, ...deClientes].sort((a, b) => a.descripcion_producto.localeCompare(b.descripcion_producto));
+        }
 
         return res.json({ success: true, productos });
     } catch (error) {
@@ -4295,15 +4657,72 @@ async function generarReporteDetallePollo(req, res) {
             where.ruta_id = { [Op.in]: rutasDeMuelles.map(r => r.id) };
         }
 
-        const cabeceras = await PedidoPosCabeceraModel.findAll({
-            where,
-            include,
-            order: [['fecha_requerida', 'ASC'], ['nombre_ruta', 'ASC'], ['nombre_tienda', 'ASC']]
-        });
+        // Qué pedidos entran (filtro "Tipo de pedido" de la vista de Pollo): tiendas por defecto; especiales y clientes a pedido.
+        const incluirTiendas = req.query.incluir_tiendas !== '0';
+        const incluirEspeciales = req.query.incluir_especiales === '1';
 
-        const faltantes = busqueda.esRango || busqueda.productos
+        const tiendas = incluirTiendas
+            ? await PedidoPosCabeceraModel.findAll({
+                where,
+                include,
+                order: [['fecha_requerida', 'ASC'], ['nombre_ruta', 'ASC'], ['nombre_tienda', 'ASC']]
+            })
+            : [];
+
+        // Pedidos especiales: mismos filtros de fecha, división, muelle y productos. Van como cabeceras más (salen
+        // rotulados "Pedido especial"), así también llevan sus columnas extra en el Excel.
+        let especiales = [];
+
+        if (incluirEspeciales) {
+            const whereEspecial = {
+                fecha_requerida: where.fecha_requerida,
+                estado: where.estado[Op.in]
+                    ? { [Op.in]: where.estado[Op.in] }
+                    : { [Op.notIn]: ['PENDIENTE_APROBACION', 'RECHAZADO', 'CANCELADO'] }
+            };
+
+            if (where.codigo_tienda) whereEspecial.codigo_tienda = where.codigo_tienda;
+            if (where.ruta_id) whereEspecial.ruta_id = where.ruta_id;
+
+            especiales = await PedidoEspecialModel.findAll({
+                where: whereEspecial,
+                include: [{
+                    model: PedidoEspecialDetalleModel,
+                    as: 'detalle',
+                    ...(busqueda.productos ? { where: { codigo_producto: { [Op.in]: busqueda.productos } } } : {})
+                }]
+            });
+        }
+
+        const cabeceras = [...tiendas, ...especiales].sort((a, b) =>
+            String(a.fecha_requerida).localeCompare(String(b.fecha_requerida))
+            || (a.nombre_ruta || '').localeCompare(b.nombre_ruta || '')
+            || (a.nombre_tienda || '').localeCompare(b.nombre_tienda || ''));
+
+        // Pedidos de clientes externos de pollo artesano junto a los de tienda (los pide la vista de Pedidos de Pollo).
+        // Los clientes no tienen división: salen con ambas divisiones (o sin filtro de división).
+        const incluirClientes = req.query.incluir_clientes === '1' && (!divisiones || divisiones.length === DIVISIONES_VALIDAS.length);
+
+        if (incluirClientes) {
+            cabeceras.bloquesExtra = await bloquesClientesDetalle({
+                fecha,
+                esRango: busqueda.esRango,
+                fechaHasta: busqueda.fechaHasta,
+                productos: busqueda.productos,
+                muelles
+            });
+        }
+
+        // "Tiendas sin pedido" solo tiene sentido si el reporte incluye los pedidos de tiendas.
+        const faltantes = busqueda.esRango || busqueda.productos || !incluirTiendas
             ? null
             : await calcularTiendasSinPedido({ esPollo: true, fecha, divisiones, muelles });
+
+        const tipos = [
+            !incluirTiendas ? 'Sin pedidos de tiendas' : null,
+            incluirEspeciales ? 'Incluye pedidos especiales' : null,
+            incluirClientes ? 'Incluye clientes externos' : null
+        ].filter(Boolean);
 
         return await responderReporteDetalleAvanzado(res, {
             tipo: 'POLLO',
@@ -4312,7 +4731,7 @@ async function generarReporteDetallePollo(req, res) {
             busqueda,
             cabeceras,
             faltantes,
-            descripcionFiltros: describirFiltrosReporte(divisiones, muelles),
+            descripcionFiltros: describirFiltrosReporte(divisiones, muelles) + tipos.map(t => `   ·   ${t}`).join(''),
             nombreBase: `detalle_pedidos_pollo_${fecha}`,
             conCarga: true
         });
@@ -4448,7 +4867,7 @@ async function generarReporteDetalleInsumos(req, res) {
 // separados por división. Si se manda `division` (una sola, p. ej. para un
 // usuario lectura_division) solo salen las tiendas de esa división; si no,
 // salen las divisiones 1 y 2, cada una en su sección y en ese orden.
-async function generarReporteEnTransito(req, res, { tiposPedido, tituloTipo, prefijoArchivo, conMuelle = false, conCarga = false }) {
+async function generarReporteEnTransito(req, res, { tiposPedido, tituloTipo, prefijoArchivo, conMuelle = false, conCarga = false, incluirClientes = false, incluirEspeciales = false }) {
     let divisiones;
     let formato;
 
@@ -4465,17 +4884,34 @@ async function generarReporteEnTransito(req, res, { tiposPedido, tituloTipo, pre
             obtenerMapaDivisionPorTienda()
         ]);
 
-        const cabeceras = await PedidoPosCabeceraModel.findAll({
-            where: {
-                tipo_pedido: { [Op.in]: tiposPedido },
-                estado: 'EN_TRANSITO',
-                codigo_tienda: { [Op.in]: codigosTienda }
-            },
-            include: [{ model: PedidoPosDetalleModel, as: 'detalle' }],
-            order: [['fecha_requerida', 'ASC'], ['nombre_ruta', 'ASC'], ['nombre_tienda', 'ASC']]
-        });
+        const [tiendasEnTransito, especialesEnTransito] = await Promise.all([
+            PedidoPosCabeceraModel.findAll({
+                where: {
+                    tipo_pedido: { [Op.in]: tiposPedido },
+                    estado: 'EN_TRANSITO',
+                    codigo_tienda: { [Op.in]: codigosTienda }
+                },
+                include: [{ model: PedidoPosDetalleModel, as: 'detalle' }],
+                order: [['fecha_requerida', 'ASC'], ['nombre_ruta', 'ASC'], ['nombre_tienda', 'ASC']]
+            }),
+            // Pollo: los pedidos especiales en tránsito van con las tiendas de su división, rotulados "Pedido especial".
+            incluirEspeciales
+                ? PedidoEspecialModel.findAll({
+                    where: { estado: 'EN_TRANSITO', codigo_tienda: { [Op.in]: codigosTienda } },
+                    include: [{ model: PedidoEspecialDetalleModel, as: 'detalle' }]
+                })
+                : Promise.resolve([])
+        ]);
 
-        if (cabeceras.length === 0) {
+        const cabeceras = [...tiendasEnTransito, ...especialesEnTransito].sort((a, b) =>
+            String(a.fecha_requerida).localeCompare(String(b.fecha_requerida))
+            || (a.nombre_ruta || '').localeCompare(b.nombre_ruta || '')
+            || (a.nombre_tienda || '').localeCompare(b.nombre_tienda || ''));
+
+        // Pollo: los clientes externos en tránsito van en su propia sección, después de las divisiones.
+        const bloquesClientes = incluirClientes && divisiones.length === DIVISIONES_VALIDAS.length ? await bloquesClientesEnTransito() : [];
+
+        if (cabeceras.length === 0 && bloquesClientes.length === 0) {
             return res.status(404).json({ error: 'No hay pedidos en tránsito', success: false });
         }
 
@@ -4484,7 +4920,7 @@ async function generarReporteEnTransito(req, res, { tiposPedido, tituloTipo, pre
         const muellePorRuta = new Map();
 
         if (conMuelle) {
-            const rutaIds = [...new Set(cabeceras.map(c => c.ruta_id).filter(Boolean))];
+            const rutaIds = [...new Set([...cabeceras.map(c => c.ruta_id), ...bloquesClientes.map(b => b.ruta_id)].filter(r => r && r !== 'sin_ruta'))];
             const rutas = await CatalogoRutaPolloModel.findAll({
                 where: { id: { [Op.in]: rutaIds } },
                 attributes: ['id', 'whs_code_origen'],
@@ -4514,6 +4950,21 @@ async function generarReporteEnTransito(req, res, { tiposPedido, tituloTipo, pre
             .filter(([, bloques]) => bloques.length > 0)
             .sort(([a], [b]) => a.localeCompare(b))
             .map(([division, bloques]) => ({ division, bloques }));
+
+        if (bloquesClientes.length > 0) {
+            if (conMuelle) {
+                bloquesClientes.forEach((bloque) => {
+                    const codigoMuelle = muellePorRuta.get(bloque.ruta_id);
+                    bloque.muelle = codigoMuelle ? `${MUELLES_POLLO[codigoMuelle] || codigoMuelle} (${codigoMuelle})` : 'Sin muelle';
+                });
+            }
+
+            secciones.push({
+                division: 'Clientes',
+                titulo: 'Clientes externos',
+                bloques: bloquesClientes.map(b => ({ ...b, items: ordenarItemsAlfabetico(b.items) }))
+            });
+        }
 
         if (secciones.length === 0) {
             return res.status(404).json({ error: 'No hay pedidos en tránsito', success: false });
@@ -4550,7 +5001,9 @@ function generarReporteEnTransitoPollo(req, res) {
         tituloTipo: 'Pollo',
         prefijoArchivo: 'pedidos_pollo',
         conMuelle: true,
-        conCarga: true
+        conCarga: true,
+        incluirClientes: req.query.incluir_clientes === '1',
+        incluirEspeciales: req.query.incluir_especiales === '1'
     });
 }
 
@@ -4594,11 +5047,29 @@ async function generarQrsRutaPollo(req, res) {
             order: [['nombre_tienda', 'ASC']]
         });
 
-        if (cabeceras.length === 0) {
+        // Pedidos especiales de la ruta: van después de las tiendas, con su propio QR (llevan tipo 'ESPECIAL' para que la
+        // app que recepciona sepa que el pedido está en tbl_pedido_especial).
+        const especiales = await PedidoEspecialModel.findAll({
+            where: {
+                ruta_id,
+                fecha_requerida: fecha,
+                estado: { [Op.notIn]: ['PENDIENTE_APROBACION', 'RECHAZADO', 'CANCELADO'] }
+            },
+            include: [{ model: PedidoEspecialDetalleModel, as: 'detalle' }],
+            order: [['nombre_tienda', 'ASC']]
+        });
+        const bloquesEspeciales = construirBloquesPedido(especiales);
+
+        // Pedidos de clientes externos (pollo artesano) de la misma ruta: van después de las tiendas, sin QR.
+        const bloquesClientes = req.query.incluir_clientes === '1' ? await bloquesClientesRuta(ruta_id, fecha) : [];
+
+        cabeceras.bloquesExtra = [...bloquesEspeciales, ...bloquesClientes];
+
+        if (cabeceras.length === 0 && !hayBloquesExtra(cabeceras)) {
             return res.status(404).json({ error: 'No hay pedidos para esta ruta y fecha', success: false });
         }
 
-        const bloques = await construirBloquesQr(cabeceras);
+        const bloques = clientesBajoSuTienda(await construirBloquesQr(cabeceras));
 
         dibujarPdfQrsRuta(res, {
             nombreRuta: ruta.nombre_ruta,
@@ -4716,24 +5187,28 @@ async function firmarTicketPollo(req, res) {
             where: { tipo_pedido: 'POLLO', fecha_requerida: fecha, ruta_id, estado: 'EN_TRANSITO' }
         });
 
-        if (!cabecera) {
+        const [clientes, especiales] = await Promise.all([datosClientesTicket(ruta_id, fecha), datosEspecialesTicket(ruta_id, fecha)]);
+
+        if (!cabecera && !clientes.enTransito && !especiales.enTransito) {
             return res.status(400).json({
                 error: 'Esta ruta no está en tránsito para esta fecha, no se puede firmar el ticket',
                 success: false
             });
         }
 
-        const lineas = await armarLineasTicket('POLLO', ruta_id, fecha);
+        // Las líneas que firma el piloto incluyen la carga de los especiales y de los clientes.
+        const lineas = sumarLineasClientes(sumarLineasClientes(await armarLineasTicket('POLLO', ruta_id, fecha), especiales.lineas), clientes.lineas);
         const ahora = new Date();
+        const origen = cabecera || (await DespachoRutaModel.findOne({ where: { ruta_id, fecha } })) || {};
 
         const datosTicket = {
-            nombre_ruta: cabecera.nombre_ruta,
+            nombre_ruta: ruta.nombre_ruta,
             whs_origen: ruta.whs_code_origen,
             whs_destino: ruta.whs_code_destino,
-            camion_placa: cabecera.camion_placa,
-            piloto_id: cabecera.piloto_id,
-            piloto_nombre: cabecera.piloto_nombre,
-            sap_docnum: cabecera.sap_docnum,
+            camion_placa: origen.camion_placa,
+            piloto_id: origen.piloto_id,
+            piloto_nombre: origen.piloto_nombre,
+            sap_docnum: cabecera ? cabecera.sap_docnum : (especiales.docnums[0] || clientes.docnums[0] || null),
             lineas,
             estado: 'PENDIENTE_FIRMA_PILOTO',
             firmado_admin_por: id_usuario,
@@ -4866,5 +5341,19 @@ module.exports = {
     generarReporteEnTransitoInsumos,
     firmarTicketPollo,
     firmarTicketInsumos,
-    guardarAsignacionCantidades
+    guardarAsignacionCantidades,
+    // Reportes que reutilizan los pedidos especiales (pedido_especial.controller.js)
+    construirBloquesPedido,
+    responderReporteDetalleAvanzado,
+    dibujarPdfEnTransito,
+    enviarLibroExcel,
+    parsearDivisiones,
+    parsearMuelles,
+    parsearFormato,
+    parsearBusquedaAvanzada,
+    describirFiltrosReporte,
+    fechaHoyGuatemala,
+    fechaDdMmAaaa,
+    MUELLES_POLLO,
+    DIVISIONES_VALIDAS
 }

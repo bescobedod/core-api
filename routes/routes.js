@@ -31,6 +31,9 @@ const marcajes = require('../controllers/core/marcaje.controller.js');
 const active = require('../controllers/core/active_directory.controller.js');
 const cupones = require('../controllers/core/cupon.controller.js');
 const cuponesSimphony = require('../controllers/core/cupon_symphony.controller.js');
+const pedidoEspecial = require('../controllers/core/pedido_especial.controller.js');
+const pedidoArtesano = require('../controllers/core/pedido_artesano.controller.js');
+const gruposArticulosInsumos = require('../controllers/core/grupo_articulos_insumos.controller.js');
 const auth = require('../middlewares/auth.js');
 const upload = require('../middlewares/upload.js');
 const rateLimit = require('express-rate-limit');
@@ -74,13 +77,67 @@ router.get('/usuario-muelle-pollo/buscarUsuarios', auth, usuarioMuellePollo.busc
 router.post('/usuario-muelle-pollo/asignarMuelle', auth, usuarioMuellePollo.asignarMuelle);
 router.delete('/usuario-muelle-pollo/quitarMuelle/:id_usuario', auth, usuarioMuellePollo.quitarMuelle);
 
-//SEDES DE PILOTOS Y CAMIONES (POLLO)
+//PEDIDOS ESPECIALES (vendor PE AVICOLA de Simphony)
+router.get('/pedidoEspecial/getPedidos', auth, pedidoEspecial.getPedidos);
+router.post('/pedidoEspecial/autorizar', auth, pedidoEspecial.autorizar);
+router.post('/pedidoEspecial/rechazar', auth, pedidoEspecial.rechazar);
+// Integración en la ruta de Pedidos de Pollo (el envío a SAP, el ticket, el
+// resumen de ruta y los QRs van con los de Pollo)
+router.get('/pedidoEspecial/getPedidosRuta', auth, pedidoEspecial.getPedidosRuta);
+router.get('/pedidoEspecial/getPedidosPorDivision', auth, pedidoEspecial.getPedidosPorDivision);
+router.get('/pedidoEspecial/getResumenRutas', auth, pedidoEspecial.getResumenRutas);
+router.get('/pedidoEspecial/getComparativoRuta', auth, pedidoEspecial.getComparativoRuta);
+router.post('/pedidoEspecial/guardarAsignacionRuta', auth, pedidoEspecial.guardarAsignacionRuta);
+router.post('/pedidoEspecial/cambiarFecha', auth, pedidoEspecial.cambiarFecha);
+router.post('/pedidoEspecial/cancelar', auth, pedidoEspecial.cancelar);
+router.get('/pedidoEspecial/generarReporteDetalle', auth, pedidoEspecial.generarReporteDetalle);
+router.get('/pedidoEspecial/generarReporteEnTransito', auth, pedidoEspecial.generarReporteEnTransito);
+
+//POLLO ARTESANO
+router.get('/pedidoArtesano/getProductos', auth, pedidoArtesano.getProductos);
+router.get('/pedidoArtesano/getClientesPedidos', auth, pedidoArtesano.getClientesPedidos);
+router.get('/pedidoArtesano/getPrecios', auth, pedidoArtesano.getPrecios);
+router.get('/pedidoArtesano/getPedidos', auth, pedidoArtesano.getPedidos);
+router.get('/pedidoArtesano/buscarClientes', auth, pedidoArtesano.buscarClientes);
+router.post('/pedidoArtesano/crearCliente', auth, pedidoArtesano.crearCliente);
+router.post('/pedidoArtesano/crearPedido', auth, pedidoArtesano.crearPedido);
+router.post('/pedidoArtesano/editarPedido', auth, pedidoArtesano.editarPedido);
+router.post('/pedidoArtesano/completarPago', auth, pedidoArtesano.completarPago);
+router.post('/pedidoArtesano/registrarDeposito', auth, pedidoArtesano.registrarDeposito);
+router.post('/pedidoArtesano/editarDeposito', auth, pedidoArtesano.editarDeposito);
+router.post('/pedidoArtesano/eliminarDeposito', auth, pedidoArtesano.eliminarDeposito);
+router.post('/pedidoArtesano/cancelar', auth, pedidoArtesano.cancelar);
+router.post('/pedidoArtesano/rechazarPedidoRuta', auth, pedidoArtesano.rechazarPedidoRuta);
+router.post('/pedidoArtesano/cambiarFechaRequerida', auth, pedidoArtesano.cambiarFechaRequerida);
+router.get('/pedidoArtesano/getPedidosRuta', auth, pedidoArtesano.getPedidosRuta);
+router.get('/pedidoArtesano/getResumenRutas', auth, pedidoArtesano.getResumenRutas);
+router.get('/pedidoArtesano/getComparativoRuta', auth, pedidoArtesano.getComparativoRuta);
+router.post('/pedidoArtesano/guardarAsignacionRuta', auth, pedidoArtesano.guardarAsignacionRuta);
+router.post('/pedidoArtesano/enviarRuta', auth, pedidoArtesano.enviarRuta);
+router.get('/pedidoArtesano/getPendientes', auth, pedidoArtesano.getPendientes);
+router.get('/pedidoArtesano/getStock', auth, pedidoArtesano.getStock);
+router.post('/pedidoArtesano/rechazar', auth, pedidoArtesano.rechazar);
+router.get('/pedidoArtesano/getPilotos', auth, pedidoArtesano.getPilotos);
+router.post('/pedidoArtesano/cargar', auth, pedidoArtesano.cargar);
+router.post('/pedidoArtesano/cambiarPiloto', auth, pedidoArtesano.cambiarPiloto);
+router.get('/pedidoArtesano/pdf', auth, pedidoArtesano.getPdf);
+router.post('/pedidoArtesano/entregar', auth, pedidoArtesano.entregar);
+router.post('/pedidoArtesano/subirEvidencia', auth, pedidoArtesano.recibirFoto, pedidoArtesano.subirEvidencia);
+router.get('/pedidoArtesano/getEvidencia', auth, pedidoArtesano.getEvidencia);
+router.get('/pedidoArtesano/exportarPedidos', auth, pedidoArtesano.exportarPedidos);
+router.get('/pedidoArtesano/exportarPorCliente', auth, pedidoArtesano.exportarPorCliente);
+router.post('/pedidoArtesano/sincronizarPilotoRuta', auth, pedidoArtesano.sincronizarPilotoRuta);
+router.get('/pedidoArtesano/generarReporteDetalle', auth, pedidoArtesano.generarReporteDetalle);
+router.get('/pedidoArtesano/generarReporteEnTransito', auth, pedidoArtesano.generarReporteEnTransito);
+
+//SEDES DE PILOTOS Y CAMIONES (POLLO E INSUMOS)
 router.get('/sedeTransporte/getAsignacionesSede', auth, sedeTransporte.getAsignacionesSede);
 router.get('/sedeTransporte/getMapaSedes', auth, sedeTransporte.getMapaSedes);
 router.post('/sedeTransporte/asignarPiloto', auth, sedeTransporte.asignarPiloto);
 router.post('/sedeTransporte/quitarPiloto', auth, sedeTransporte.quitarPiloto);
 router.post('/sedeTransporte/asignarCamion', auth, sedeTransporte.asignarCamion);
 router.post('/sedeTransporte/quitarCamion', auth, sedeTransporte.quitarCamion);
+router.post('/sedeTransporte/darDeBajaPiloto', auth, sedeTransporte.darDeBajaPiloto);
 
 //VISITAS A AVICOLAS
 router.get('/visita/getUsuarios', auth, visitas.getUsuariosConVisitas);
@@ -206,6 +263,8 @@ router.get('/empresa/getEmpresasActivas', auth, empresas.getEmpresasActivas);
 //CAMION
 router.get('/camion/getInspecciones', auth, camiones.getInspecciones);
 router.get('/camion/getAllCamiones', auth, camiones.getAllCamiones);
+router.post('/camion/crearCamion', auth, camiones.crearCamion);
+router.post('/camion/actualizarCamion', auth, camiones.actualizarCamion);
 
 //RUTAS DE POLLO (maestro de rutas + asignación de tiendas)
 router.get('/rutaPollo/getRutas', auth, rutasPollo.getRutasPollo);
@@ -250,6 +309,14 @@ router.get('/notificaciones/getDestinatarios', auth, notificacionDestinatarios.g
 router.post('/notificaciones/crearDestinatario', auth, notificacionDestinatarios.crearDestinatario);
 router.put('/notificaciones/actualizarDestinatario/:id', auth, notificacionDestinatarios.actualizarDestinatario);
 router.delete('/notificaciones/eliminarDestinatario/:id', auth, notificacionDestinatarios.eliminarDestinatario);
+
+// Grupos de artículos de Core para el catálogo de Pedidos de Insumos
+router.get('/gruposArticulosInsumos/getGrupos', auth, gruposArticulosInsumos.getGrupos);
+router.post('/gruposArticulosInsumos/crearGrupo', auth, gruposArticulosInsumos.crearGrupo);
+router.put('/gruposArticulosInsumos/actualizarGrupo/:id', auth, gruposArticulosInsumos.actualizarGrupo);
+router.get('/gruposArticulosInsumos/buscarArticuloSap', auth, gruposArticulosInsumos.buscarArticuloSap);
+router.post('/gruposArticulosInsumos/:id/articulos', auth, gruposArticulosInsumos.asignarArticulo);
+router.delete('/gruposArticulosInsumos/:id/articulos/:codigo', auth, gruposArticulosInsumos.quitarArticulo);
 router.get('/notificaciones/getContextos', auth, notificacionContextos.getContextos);
 router.post('/notificaciones/crearContexto', auth, notificacionContextos.crearContexto);
 
