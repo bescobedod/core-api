@@ -4,6 +4,8 @@ const agent = new https.Agent({ rejectUnauthorized: false });
 const EmpresaModel = require('../../models/core/tbl_empresa.model');
 const initvwTiendasModulo = require('../../models/pdv/views/vwTiendasModulo.view');
 const sequelizeInit = require('../../configuration/db');
+const GrupoArticulosInsumosModel = require('../../models/core/tbl_grupo_articulos_insumos.model');
+const GrupoArticulosInsumosDetalleModel = require('../../models/core/tbl_grupo_articulos_insumos_detalle.model');
 
 // ------------------------------------------------------------
 // Sesiones del Service Layer
@@ -635,6 +637,8 @@ async function buscarActivosFijos(req, res) {
 // a Service Layer con $expand para no golpearlo con una request por grupo o
 // por artículo — la usa Pedidos de Activos Fijos para mostrar todo el
 // catálogo ya agrupado al cargar la vista, sin necesidad de buscar por nombre.
+// Después de las categorías de SAP (origen 'SAP') agrega los grupos de Core
+// (origen 'CORE', ver armarCategoriasCore), que el frontend muestra abajo.
 async function listarActivosFijos(req, res) {
     try {
         const filtroPrefijos = PREFIJOS_ACTIVO_FIJO
@@ -673,10 +677,31 @@ async function listarActivosFijos(req, res) {
             });
         }
 
-        const categorias = Array.from(gruposPorCodigo.values())
+        const categoriasSap = Array.from(gruposPorCodigo.values())
+            .map(categoria => ({ ...categoria, origen: 'SAP' }))
             .sort((a, b) => a.name.localeCompare(b.name));
 
-        return res.json({ categorias });
+        let categoriasCore = [];
+        let codigosEnGruposCore = new Set();
+
+        // Si falla la parte de Core (ej. tablas aún no creadas), el catálogo
+        // de SAP se sigue mostrando igual que antes.
+        try {
+            ({ categoriasCore, codigosEnGruposCore } = await armarCategoriasCore());
+        } catch (errorCore) {
+            console.error('[listarActivosFijos] No se pudieron cargar los grupos de Core:', errorCore.message);
+        }
+
+        // Un artículo solo puede estar en un grupo: si está asignado a un
+        // grupo de Core, sale de su categoría de SAP.
+        const categoriasSapFiltradas = categoriasSap
+            .map(categoria => ({
+                ...categoria,
+                items: categoria.items.filter(item => !codigosEnGruposCore.has(item.ItemCode))
+            }))
+            .filter(categoria => categoria.items.length > 0);
+
+        return res.json({ categorias: [...categoriasSapFiltradas, ...categoriasCore] });
 
     } catch (error) {
         return res.status(500).json({
@@ -684,6 +709,98 @@ async function listarActivosFijos(req, res) {
             details: error.message
         });
     }
+}
+
+// Consulta en la base de insumos una lista de códigos exactos, sin filtrar
+// por estado: devuelve también Frozen/Valid para que quien llama decida
+// (el catálogo solo muestra los activos; la vista de grupos muestra el
+// estado). Se consulta en lotes para no exceder el largo de la URL.
+const CODIGOS_POR_CONSULTA_INSUMOS = 40;
+
+async function consultarArticulosInsumosPorCodigo(codigos) {
+    const codigosUnicos = [...new Set((codigos || []).map(c => String(c || '').trim()).filter(Boolean))];
+
+    if (codigosUnicos.length === 0) {
+        return [];
+    }
+
+    const baseUrl = process.env.SAP_URL.replace(/\/$/, '');
+
+    return conReintentoSesion('insumos', async () => {
+        const session = await getInsumosSession();
+        const headers = headersSesion(session);
+        // Se arma de cero en cada intento, para que un reintento no duplique resultados.
+        const resultado = [];
+
+        for (let i = 0; i < codigosUnicos.length; i += CODIGOS_POR_CONSULTA_INSUMOS) {
+            const grupo = codigosUnicos.slice(i, i + CODIGOS_POR_CONSULTA_INSUMOS);
+            const filtro = grupo
+                .map(c => `ItemCode eq '${c.replace(/'/g, "''")}'`)
+                .join(' or ');
+
+            const url = `${baseUrl}/Items?` +
+                `$select=ItemCode,ItemName,SalesUnit,Frozen,Valid,ItemsGroupCode&` +
+                `$expand=ItemGroups($select=GroupName)&` +
+                `$filter=${encodeURIComponent(filtro)}&$top=${grupo.length}`;
+
+            const response = await axios.get(url, { headers, httpsAgent: agent });
+
+            for (const item of response.data.value || []) {
+                resultado.push({
+                    ItemCode: item.ItemCode,
+                    ItemName: item.ItemName,
+                    SalesUnit: item.SalesUnit,
+                    activo: item.Frozen === 'N' && item.Valid === 'Y',
+                    grupo_sap: item.ItemGroups?.GroupName || null
+                });
+            }
+        }
+
+        return resultado;
+    });
+}
+
+// Grupos activos de Core (tbl_grupos_articulos_insumos) con sus artículos
+// vigentes en SAP, ya con la forma de categoría del catálogo. Devuelve
+// también todos los códigos asignados a grupos activos, para sacarlos de su
+// categoría de SAP. Los artículos congelados/inválidos en SAP no se muestran,
+// pero siguen asignados: si se reactivan en SAP, vuelven a aparecer solos.
+async function armarCategoriasCore() {
+    const grupos = await GrupoArticulosInsumosModel.findAll({
+        where: { activo: true },
+        order: [['nombre', 'ASC']]
+    });
+
+    if (grupos.length === 0) {
+        return { categoriasCore: [], codigosEnGruposCore: new Set() };
+    }
+
+    const detalles = await GrupoArticulosInsumosDetalleModel.findAll({
+        where: { grupo_id: grupos.map(g => g.id) }
+    });
+
+    const codigosEnGruposCore = new Set(detalles.map(d => d.codigo_producto));
+    const articulosSap = await consultarArticulosInsumosPorCodigo([...codigosEnGruposCore]);
+    const articuloPorCodigo = new Map(
+        articulosSap.filter(a => a.activo).map(a => [a.ItemCode, a])
+    );
+
+    const categoriasCore = grupos
+        .map(grupo => ({
+            id: `core-${grupo.id}`,
+            name: grupo.nombre,
+            origen: 'CORE',
+            items: detalles
+                .filter(d => d.grupo_id === grupo.id && articuloPorCodigo.has(d.codigo_producto))
+                .map(d => {
+                    const articulo = articuloPorCodigo.get(d.codigo_producto);
+                    return { ItemCode: articulo.ItemCode, ItemName: articulo.ItemName, SalesUnit: articulo.SalesUnit };
+                })
+                .sort((a, b) => a.ItemName.localeCompare(b.ItemName))
+        }))
+        .filter(categoria => categoria.items.length > 0);
+
+    return { categoriasCore, codigosEnGruposCore };
 }
 
 // Consulta el stock disponible en el WhsCode indicado (por defecto la
@@ -1003,6 +1120,63 @@ async function crearEntregaInsumos({ cardCode, whsCode, lineas, comentarios }) {
     }
 }
 
+// Entrega de venta de Pollo Artesano a nombre del cliente, con precio por línea.
+async function crearEntregaArtesano({ cardCode, whsCode, lineas, comentarios, numAtCard }) {
+    if (!cardCode || !whsCode) {
+        throw new Error('cardCode y whsCode son requeridos');
+    }
+
+    if (!lineas || lineas.length === 0) {
+        throw new Error('Se requiere al menos una línea para entregar');
+    }
+
+    const executeRequest = async () => {
+        const session = await getAviguaSession();
+        const headers = {
+            Cookie: `B1SESSION=${session.sessionId}; ROUTEID=${session.routeId}`,
+            'Content-Type': 'application/json'
+        };
+
+        const payload = {
+            CardCode: cardCode,
+            DocDate: fechaSapHoy(),
+            NumAtCard: numAtCard ? String(numAtCard).slice(0, 100) : undefined,
+            Comments: ajustarComentariosSap(comentarios) || undefined,
+            DocumentLines: lineas.map(l => ({
+                ItemCode: l.codigo_producto,
+                Quantity: Number(l.cantidad),
+                WarehouseCode: whsCode,
+                UnitPrice: Number(l.precio)
+            }))
+        };
+
+        const url = `${SAP_AVIGUA_URL.replace(/\/$/, '')}/DeliveryNotes`;
+        const response = await axios.post(url, payload, { headers, httpsAgent: agent });
+
+        return { DocEntry: response.data.DocEntry, DocNum: response.data.DocNum };
+    };
+
+    try {
+        return await conReintentoSesion('avigua', executeRequest);
+    } catch (error) {
+        console.log('===== SAP AVIGUA ENTREGA PEDIDO ARTESANO ERROR =====');
+        console.log('STATUS:', error.response?.status);
+        console.log(JSON.stringify(error.response?.data, null, 2));
+
+        const sapErrorData = error.response?.data?.error;
+        const sapMessage =
+            typeof sapErrorData?.message === 'string'
+                ? sapErrorData.message
+                : sapErrorData?.message?.value;
+
+        const finalError = new Error(sapMessage || error.message);
+        finalError.sapCode = sapErrorData?.code;
+        finalError.sapStatus = error.response?.status;
+
+        throw finalError;
+    }
+}
+
 // ------------------------------------------------------------
 // Bodegas de cuarto frío (WhsCode que empieza con "CFR-") disponibles como
 // destino del botón "Trasladar a Cuarto Frío". A diferencia del inventario
@@ -1216,6 +1390,7 @@ module.exports = {
     buscarProductosPorNombre,
     buscarActivosFijos,
     listarActivosFijos,
+    consultarArticulosInsumosPorCodigo,
     getProveedores,
     WHS_INSUMOS,
     obtenerProductosData,
@@ -1229,5 +1404,6 @@ module.exports = {
     buscarClientesInsumos,
     crearEntregaPollo,
     crearEntregaInsumos,
+    crearEntregaArtesano,
     consultarCodigosAntiguos
 };
