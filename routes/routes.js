@@ -337,10 +337,12 @@ router.get('/cupones',auth,cupones.getCupones);
 router.post('/cupones',auth,cupones.createCupon);
 router.put('/cupones/:id',auth, cupones.updateCupon);
 router.get('/cupones/aprobador', auth,cupones.getJefeInmediato);
-//Aprobacion cupon email
+router.get('/cupones/area', auth,cupones.getAreaCupon);
+
+//NOTIFICACIONES EMAIL
 router.get('/cupones/aprobar/:token',cupones.confirmarAprobacion);
 router.post('/cupones/aprobar/:token', cupones.revisarPorToken);
-
+router.get('/cupones/descargar/:token', cupones.descargarCsv);
 
 
 

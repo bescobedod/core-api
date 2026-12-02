@@ -1,4 +1,6 @@
 import jwt from 'jsonwebtoken';
+import { escapeHtml } from '../../../utils/html.js';
+import { formatFecha,formatMonto } from '../../../utils/formatters.js';
 
 const SECRET = process.env.CUPON_APPROVAL_SECRET;
 
@@ -11,33 +13,12 @@ export const firmarTokenAprobacion = (cupon) =>
 
 export const verificarTokenAprobacion = (token) => jwt.verify(token, SECRET);
 
-
-
-const escapeHtml = (v) =>
-    String(v ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
-
-const formatFecha = (f) =>
-    f ? new Date(f).toLocaleDateString('es-GT', { timeZone: 'America/Guatemala' }) : '-';
-
-const formatMonto = (m) =>
-    `Q ${Number(m).toLocaleString('es-GT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-
 const fila = (etiqueta, valor) => `
     <tr>
         <td style="padding:8px 12px;background:#f3f4f6;font-weight:bold;border:1px solid #e5e7eb;width:35%;">${etiqueta}</td>
         <td style="padding:8px 12px;border:1px solid #e5e7eb;">${escapeHtml(valor)}</td>
     </tr>`;
-
-/**
- * Builds the HTML body for the coupon approval email.
- * @param {object} cupon        Coupon record (serie, numero, verificador, monto, motivo, fecha_inicio, fecha_vencimiento)
- * @param {string} solicitante  Name (or code) of the person requesting it
- * @returns {string} HTML
- */
+    
 function buildCuponAprobacionHtml(cupon, solicitante,linkAprobar) {
     return `
     <div style="font-family:Arial,Helvetica,sans-serif;color:#374151;max-width:600px;">

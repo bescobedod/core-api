@@ -25,7 +25,6 @@ async function login(req, res) {
         let user = await findUserInPioApp(UsersModel, identifier);
 
         if (!user) {
-            console.log("buscando en nomina")
             const empleado = await findEmployeeInNomina(EmpleadoModel, identifier);
 
             if (!empleado) {
@@ -41,8 +40,6 @@ async function login(req, res) {
             if (!isPasswordCorrect) {
                 return res.status(401).json({ error: "Credenciales inválidas" });
             }
-
-            console.log(empleado)
 
             user = await createUserFromEmployee(UsersModel, empleado);
         } else {
@@ -136,7 +133,7 @@ async function findEmployeeInNomina(EmpleadoModel, identifier) {
 
 async function createUserFromEmployee(UsersModel, empleadoResult) {
     const now = new Date();
-    console.log("#####"+empleadoResult.idRol)
+
     return await UsersModel.create({
         id_users: empleadoResult.codEmpleado,
         codigo_user: empleadoResult.aliasCodigo,
