@@ -3045,27 +3045,8 @@ function construirPdfResumenRuta(res, { nombreRuta, fecha, preliminar, carga = n
             { ancho: anchoTotal, alinear: 'center', negrita: true }
         ]);
 
-        const yEncabezado = doc.y;
-        doc.font('Helvetica-Bold').fontSize(8);
-        doc.text('Código', colCodigo, yEncabezado, { width: anchoCodigo });
-        doc.text('Nombre', colNombre, yEncabezado, { width: anchoNombre });
-        doc.text('Unidad', colUnidad, yEncabezado, { width: anchoUnidad });
-        grupoTiendas.forEach((t, i) => {
-            doc.text(textoColumna(t), colsTiendas[i], yEncabezado, { width: anchoTienda, align: 'center' });
-        });
-        doc.text('Total', colTotal, yEncabezado, { width: anchoTotal, align: 'center' });
-
-        const alturaEncabezado = Math.max(
-            10,
-            ...grupoTiendas.map(t => doc.heightOfString(textoColumna(t), { width: anchoTienda }))
-        );
-        doc.y = yEncabezado + alturaEncabezado + 4;
-        doc.moveTo(startX, doc.y).lineTo(colTotal + anchoTotal, doc.y).strokeColor('#999999').stroke();
-        doc.moveDown(0.3);
-
-        return { colCodigo, colNombre, colUnidad, colsTiendas, colTotal, anchoTienda };
         const celdasEncabezado = celdasDesdeColumnas(columnas, [
-            'Código', 'Nombre', 'Unidad', ...grupoTiendas.map(t => t.nombre_tienda), 'Total'
+            'Código', 'Nombre', 'Unidad', ...grupoTiendas.map(textoColumna), 'Total'
         ]);
         dibujarCeldasTabla(doc, celdasEncabezado, { fuenteBase: 'Helvetica-Bold', fondo: TABLA_COLOR_FONDO_ENCABEZADO });
 
