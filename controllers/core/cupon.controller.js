@@ -9,6 +9,7 @@ const { verificarTokenAprobacion } = require('../../integrations/notificaciones/
 const { CARPETA_CSV, verificarTokenDescarga } = require('../../integrations/notificaciones/formats/CuponNotificationFile.format.js');
 const { guardarCupones, getAprobador, notificarCupones } = require('../../services/cupon.service.js');
 const { isEmpty } = require('../../utils/formatters.js');
+const { pagina } = require('../../views/cupon.js');
 
 
 
@@ -512,14 +513,7 @@ async function getJefeInmediato(req, res) {
 /*
 APROBACIONES CORREO
 */
-const pagina = (titulo, mensaje, boton = '') => `
-<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>${titulo}</title></head>
-<body style="font-family:Arial,sans-serif;display:flex;justify-content:center;padding:48px;">
-  <div style="max-width:420px;text-align:center;">
-    <h2>${titulo}</h2><p>${mensaje}</p>${boton}
-  </div>
-</body></html>`;
+
 
 async function confirmarAprobacion(req, res) {
     try {

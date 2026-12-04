@@ -46,7 +46,7 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
         'INTERNO-DENEGADO': {
             titulo: 'Solicitud de aprobación de cupón interno',
             descripcion: 'Su cupón ha sido denegado.',
-            mostrarTabla: false
+            mostrarTabla: true
         },
         'DONACION-APROBADO': {
             titulo: 'Notificación de cupón por donación',
