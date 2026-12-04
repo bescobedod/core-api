@@ -28,6 +28,9 @@ const usuarioMuellePollo = require('../controllers/core/usuario_muelle_pollo.con
 const sedeTransporte = require('../controllers/core/sede_transporte.controller.js');
 const visitas = require('../controllers/core/visita.controller.js');
 const marcajes = require('../controllers/core/marcaje.controller.js');
+const active = require('../controllers/core/active_directory.controller.js');
+const cupones = require('../controllers/core/cupon.controller.js');
+const cuponesSimphony = require('../controllers/core/cupon_symphony.controller.js');
 const pedidoEspecial = require('../controllers/core/pedido_especial.controller.js');
 const pedidoArtesano = require('../controllers/core/pedido_artesano.controller.js');
 const gruposArticulosInsumos = require('../controllers/core/grupo_articulos_insumos.controller.js');
@@ -321,5 +324,40 @@ router.post('/notificaciones/crearContexto', auth, notificacionContextos.crearCo
 router.get('/pilotoClienteSap/getPilotos', auth, pilotoClienteSap.getPilotos);
 router.post('/pilotoClienteSap/asignarClienteSap', auth, pilotoClienteSap.asignarClienteSap);
 router.get('/pilotoClienteSap/buscarClientes', auth, pilotoClienteSap.buscarClientes);
+
+
+//ACTIVE DIRECTORY
+router.get('/actived/users',active.getUsers)
+router.get('/actived/manager',auth,active.getManager)
+router.get('/actived/employees/:user',active.getEmployees)
+
+
+//CUPONES
+router.get('/cupones',auth,cupones.getCupones);
+router.post('/cupones',auth,cupones.createCupon);
+router.put('/cupones/:id',auth, cupones.updateCupon);
+router.get('/cupones/aprobador', auth,cupones.getJefeInmediato);
+router.get('/cupones/area', auth,cupones.getAreaCupon);
+router.get('/cupones/all',auth,cupones.getAllCupones);
+
+//NOTIFICACIONES EMAIL
+router.get('/cupones/aprobar/:token',cupones.confirmarAprobacion);
+router.post('/cupones/aprobar/:token', cupones.revisarPorToken);
+router.get('/cupones/descargar/:token', cupones.descargarCsv);
+
+
+
+
+//CUPONES SIMPHONY
+
+router.post('/cupones/simphony',cuponesSimphony.consultarCuponMonto);
+router.put('/cupones/simphony/canjear', cuponesSimphony.canjearCupon);
+
+
+
+
+
+
+
 
 module.exports = router

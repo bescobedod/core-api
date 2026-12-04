@@ -1,0 +1,632 @@
+const Cupones = require('../../models/pioapp/tbl_cupones.model.js');
+const UsersModel = require('../../models/pioapp/users.model');
+const AreaModel = require('../../models/pioapp/tbl_area.model');
+const { Op } = require('sequelize');
+const path = require('path');
+const fs = require('fs/promises');
+const { enviarCorreo } = require('../../integrations/notificaciones/mailClient');
+const { verificarTokenAprobacion } = require('../../integrations/notificaciones/formats/CuponNotification.format.js');
+const { CARPETA_CSV, verificarTokenDescarga } = require('../../integrations/notificaciones/formats/CuponNotificationFile.format.js');
+const { guardarCupones, getAprobador, notificarCupones } = require('../../services/cupon.service.js');
+const { isEmpty } = require('../../utils/formatters.js');
+const { pagina } = require('../../views/cupon.js');
+
+
+
+const REQUIRED_ALWAYS = ['tipo', 'serie', 'monto', 'fecha_inicio', 'fecha_vencimiento'];
+const REQUIRED_BY_SERIE = {
+    INTERNO: ['motivo'],
+    EXTERNO: ['documento', 'portador', 'cantidad', 'descripcion'],
+    DONACION: ['motivo'],
+    DEFAULT: ['motivo']
+};
+
+
+
+// ======================================
+// GET - Obtener cupones por solicitante o por aprobador
+// ======================================
+async function getCupones(req, res) {
+    const codigo = req.user.codigo_user;
+    const campo = req.query.tipo === 'aprobador' ? 'aprobador' : 'solicitante';
+
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 10, 1), 100);
+
+    try {
+        const atr = ['codigo_user', 'first_name', 'second_name', 'first_last_name', 'second_last_name'];
+
+        const { rows, count } = await Cupones.findAndCountAll({
+            where: {
+                [campo]: codigo,
+                ...(campo == "aprobador" && { status: 'PENDIENTE' })
+            },
+            include: [
+                { model: UsersModel, as: 'usuarioS', attributes: atr, required: false },
+                { model: UsersModel, as: 'usuarioA', attributes: atr, required: false }
+            ],
+            order: [['fecha_creacion', 'DESC'], ['id', 'DESC']],
+            limit,
+            offset: (page - 1) * limit
+        });
+
+        return res.status(200).json({
+            success: true,
+            total: count,
+            page,
+            limit,
+            totalPages: Math.ceil(count / limit),
+            data: rows
+        });
+
+    } catch (err) {
+        console.error('Error al buscar cupones:', err);
+
+        return res.status(500).json({
+            success: false,
+            error: err.message
+        });
+    }
+}
+
+
+// ======================================
+// GET - Obtener todos los cupones con diferentes filtros
+// ======================================
+async function getAllCupones(req, res) {
+    const codigo = req.user.codigo_user;
+
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const limit = Math.min(
+        Math.max(parseInt(req.query.limit, 10) || 10, 1),
+        100
+    );
+
+    const {
+        tipoConsulta = 'general',
+        id,
+        serie,
+        verificador,
+        desde,
+        hasta,
+        status
+    } = req.query;
+
+    try {
+        const tiposPermitidos = ['general', 'solicitante', 'aprobador'];
+
+        if (!tiposPermitidos.includes(tipoConsulta)) {
+            return res.status(400).json({
+                success: false,
+                error: 'Tipo de consulta no válido'
+            });
+        }
+
+
+        const where = {};
+
+        if (id?.trim()) {
+            where.id = id.trim();
+        }
+
+        if (serie?.trim()) {
+            where.serie = { [Op.iLike]: `%${serie.trim()}%` };
+        }
+
+        if (verificador?.trim()) {
+            where.verificador = {
+                [Op.iLike]: `%${verificador.trim()}%`
+            };
+        }
+
+        if (desde || hasta) {
+            where.fecha_inicio = {};
+
+            if (desde) {
+                where.fecha_inicio[Op.gte] =
+                    new Date(`${desde}T00:00:00.000Z`);
+            }
+
+            if (hasta) {
+                const fechaHasta = new Date(`${hasta}T00:00:00.000Z`);
+                fechaHasta.setUTCDate(fechaHasta.getUTCDate() + 1);
+
+                where.fecha_inicio[Op.lt] = fechaHasta;
+            }
+        }
+
+        if (status?.trim() && status != "Todos") {
+            where.status = status.trim();
+        }
+        const usuarioS = {
+            model: UsersModel,
+            as: 'usuarioS',
+            attributes: [
+                'codigo_user',
+                'first_name',
+                'second_name',
+                'first_last_name',
+                'second_last_name'
+            ],
+            required: tipoConsulta === 'solicitante'
+        };
+
+        const usuarioA = {
+            model: UsersModel,
+            as: 'usuarioA',
+            attributes: [
+                'codigo_user',
+                'first_name',
+                'second_name',
+                'first_last_name',
+                'second_last_name'
+            ],
+            required: tipoConsulta === 'aprobador'
+        };
+
+        // FIX: Restrict each query to the authenticated user.
+        if (tipoConsulta === 'solicitante') {
+            usuarioS.where = { codigo_user: codigo };
+        }
+
+        if (tipoConsulta === 'aprobador') {
+            usuarioA.where = { codigo_user: codigo };
+
+            // Only coupons awaiting approval.
+            where.status = 'PENDIENTE';
+        }
+
+        const { rows, count } = await Cupones.findAndCountAll({
+            where,
+            include: [usuarioS, usuarioA],
+            order: [
+                ['fecha_creacion', 'DESC'],
+                ['id', 'DESC']
+            ],
+            limit,
+            offset: (page - 1) * limit,
+            distinct: true
+        });
+
+        return res.status(200).json({
+            success: true,
+            total: count,
+            page,
+            limit,
+            totalPages: Math.ceil(count / limit),
+            data: rows
+        });
+
+    } catch (err) {
+        console.error('Error al buscar cupones:', err);
+
+        return res.status(500).json({
+            success: false,
+            error: err.message
+        });
+    }
+}
+
+// ======================================
+// GET - Obtener un cupón por ID
+// ======================================
+async function getCuponById(req, res) {
+    try {
+
+        const { id } = req.params;
+
+        const cupon = await Cupones.findByPk(id);
+
+        if (!cupon) {
+            return res.status(404).json({
+                success: false,
+                message: 'Cupón no encontrado'
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            data: cupon
+        });
+
+    } catch (err) {
+        console.error('Error al buscar cupón:', err);
+
+        return res.status(500).json({
+            success: false,
+            error: err.message
+        });
+    }
+}
+
+
+// ======================================
+// POST - Crear un cupón  
+// ======================================
+
+async function createCupon(req, res) {
+    try {
+        const {
+            tipo,
+            serie,
+            monto,
+            motivo,
+            documento,
+            portador,
+            descripcion,
+            cantidad,
+            fecha_inicio,
+            fecha_vencimiento,
+            fecha_canjeo,
+            status,
+            email_aprobador,
+            email_solicitante
+        } = req.body;
+
+        // Required fields for this serie
+        const body = req.body;
+        const serieKey = String(serie ?? '').toUpperCase();
+        const required = [
+            ...REQUIRED_ALWAYS,
+            ...(REQUIRED_BY_SERIE[serieKey] ?? REQUIRED_BY_SERIE.DEFAULT)
+        ];
+
+        const missing = required.filter((campo) => isEmpty(body[campo]));
+        if (missing.length > 0) {
+            return res.status(400).json({
+                success: false,
+                message: 'Faltan campos obligatorios',
+                campos: missing
+            });
+        }
+
+
+
+        const montoNum = Number(monto);
+        if (!Number.isFinite(montoNum) || montoNum <= 0) {
+            return res.status(400).json({
+                success: false,
+                message: 'El monto no puede ser negativo o igual a 0'
+            });
+        }
+
+        const cantidadNum = isEmpty(cantidad) ? 1 : Number(cantidad);
+        if (!Number.isInteger(cantidadNum) || cantidadNum < 1) {
+            return res.status(400).json({
+                success: false,
+                message: 'La cantidad debe ser un entero mayor a 0'
+            });
+        }
+
+        if (new Date(fecha_vencimiento) < new Date(fecha_inicio)) {
+            return res.status(400).json({
+                success: false,
+                message: 'La fecha de vencimiento no puede ser anterior a la fecha de inicio'
+            });
+        }
+        let cuponesCreados;
+        switch (tipo) {
+            case "EXTERNO":
+                cuponesCreados = await guardarCupones({
+                    ...req.body,
+                    montoNum,
+                    status: 'APROBADO',                   
+                }, cantidadNum,req);
+                break;
+            case "INTERNO":
+                cuponesCreados = await guardarCupones({
+                    ...req.body,
+                    montoNum,
+                    status: 'PENDIENTE',
+                }, cantidadNum, req);
+                break;
+            case "DONACION":
+                cuponesCreados = await guardarCupones({
+                    ...req.body,
+                    montoNum,
+                    status: 'APROBADO',
+                }, cantidadNum, req);
+                break;
+            default:
+                cuponesCreados = await guardarCupones({
+                    ...req.body,
+                    montoNum,
+                    status: 'PENDIENTE',
+                }, cantidadNum, req);
+                return;
+
+        }
+
+        await notificarCupones({
+            cuponesCreados,
+            cantidad: cantidadNum,
+            serie,
+            emailSolicitante: email_solicitante,
+            emailAprobador: email_aprobador,
+            usuario: req.user                     
+        });
+
+        return res.status(201).json({
+            success: true,
+            message: 'Cupón creado correctamente',
+            data: cuponesCreados
+        });
+
+    } catch (err) {
+        console.error('Error al crear cupón:', err);
+        return res.status(500).json({ success: false, error: err.message });
+    }
+}
+
+
+
+
+
+
+
+
+// ======================================
+// PUT - Actualizar un cupón
+// ======================================
+async function updateCupon(req, res) {
+    try {
+
+        const { id } = req.params;
+
+        const cupon = await Cupones.findByPk(id);
+
+        if (!cupon) {
+            return res.status(404).json({
+                success: false,
+                message: 'Cupón no encontrado'
+            });
+        }
+        const statusAnterior = cupon.status;
+        const camposPermitidos = [
+            'serie',
+            'numero',
+            'verificador',
+            'monto',
+            'fecha_creacion',
+            'fecha_vencimiento',
+            'fecha_canjeo',
+            'solicitante',
+            'aprobador',
+            'status'
+        ];
+
+        const datosActualizacion = {};
+
+        for (const campo of camposPermitidos) {
+            if (Object.prototype.hasOwnProperty.call(req.body, campo)) {
+                datosActualizacion[campo] = req.body[campo];
+            }
+        }
+
+        if (
+            datosActualizacion.monto !== undefined &&
+            (!Number.isFinite(Number(datosActualizacion.monto)) ||
+                Number(datosActualizacion.monto) <= 0)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: 'El monto debe ser un número mayor que cero'
+            });
+        }
+
+        const cambioStatus =
+            datosActualizacion.status !== undefined &&
+            datosActualizacion.status !== statusAnterior;
+
+        await cupon.update(datosActualizacion);
+
+       
+
+        if (cambioStatus && cupon.email_solicitante) {
+            await notificarCupones({
+                cuponesCreados,
+                cantidad: cantidadNum,
+                serie,
+                emailSolicitante: cupon.email_solicitante,
+                emailAprobador: cupon.email_aprobador,
+                usuario: req.user,
+                status: cupon.status
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: 'Cupón actualizado correctamente',
+            data: cupon
+        });
+
+    } catch (err) {
+        console.error('Error al actualizar cupón:', err);
+
+        return res.status(500).json({
+            success: false,
+            error: err.message
+        });
+    }
+}
+
+
+// ======================================
+// DELETE - Eliminar un cupón
+// ======================================
+async function deleteCupon(req, res) {
+    try {
+
+        const { id } = req.params;
+
+        const cupon = await Cupones.findByPk(id);
+
+        if (!cupon) {
+            return res.status(404).json({
+                success: false,
+                message: 'Cupón no encontrado'
+            });
+        }
+
+        await cupon.destroy();
+
+        return res.status(200).json({
+            success: true,
+            message: 'Cupón eliminado correctamente'
+        });
+
+    } catch (err) {
+        console.error('Error al eliminar cupón:', err);
+
+        return res.status(500).json({
+            success: false,
+            error: err.message
+        });
+    }
+}
+
+async function getJefeInmediato(req, res) {
+    const aprobador = await getAprobador(req.user.id_jefe);
+    if (!aprobador) {
+        return res.status(404).json({
+            success: false,
+            message: 'Jefe inmediato no encontrado'
+        });
+    }
+    return res.status(200).json(
+        {
+            nombre: aprobador.first_name + " " + aprobador.first_last_name,
+            codigo: aprobador.codigo_user,
+            mail_jefe: aprobador.email_office,
+            mail_solicitante: req.user.email_office
+        }
+
+    )
+}
+
+
+
+
+
+
+
+/*
+APROBACIONES CORREO
+*/
+
+
+async function confirmarAprobacion(req, res) {
+    try {
+        const { cuponId } = verificarTokenAprobacion(req.params.token);
+        const cupon = await Cupones.findByPk(cuponId);
+
+        if (!cupon) return res.status(404).send(pagina('Cupón no encontrado', ''));
+        if (cupon.status !== 'PENDIENTE')
+            return res.send(pagina('Solicitud ya procesada', `Estado actual: ${cupon.status}`));
+
+        return res.send(pagina(
+            'Aprobar cupón',
+            `¿Aprobar el cupón ${cupon.serie} ${cupon.numero ?? ''} por Q ${Number(cupon.monto).toFixed(2)}?`,
+            `<form method="POST" style="display:flex;gap:12px;justify-content:center;">
+               <button type="submit" name="accion" value="APROBAR"
+                 style="background:#2183AE;color:#fff;padding:12px 24px;border:0;border-radius:8px;font-size:16px;">
+                 Aprobar
+               </button>
+               <button type="submit" name="accion" value="DENEGAR"
+                 style="background:#DC2626;color:#fff;padding:12px 24px;border:0;border-radius:8px;font-size:16px;">
+                 Denegar
+               </button>
+            </form>`
+        ));
+    } catch (err) {
+        return res.status(400).send(pagina('Enlace inválido o vencido', 'Solicita uno nuevo.'));
+    }
+}
+
+async function revisarPorToken(req, res) {
+    try {
+        const { cuponId } = verificarTokenAprobacion(req.params.token);
+        const cupon = await Cupones.findOne({ where: { id:cuponId } });
+
+        if (!cupon) return res.status(404).send(pagina('Cupón no encontrado', ''));
+        if (cupon.status !== 'PENDIENTE')
+            return res.send(pagina('Solicitud ya procesada', `Estado actual: ${cupon.status}`));
+
+        const accion = req.body?.accion === 'DENEGAR' ? 'DENEGAR' : 'APROBAR';
+
+        await cupon.update({ status: accion === 'DENEGAR' ? 'DENEGADO' : 'APROBADO' });
+
+        await notificarCupones({
+                cuponesCreados:cupon,
+                cantidad: 1,
+                serie:cupon.serie,
+                emailSolicitante: cupon.email_solicitante,
+                emailAprobador: cupon.email_aprobador,
+                usuario: req.user,
+                status: cupon.status
+        });
+
+
+        return res.send(pagina(
+            accion === 'DENEGAR' ? 'Cupón denegado' : 'Cupón aprobado',
+            'La respuesta quedó registrada.'
+        ));
+    } catch (err) {
+        return res.status(400).send(pagina('Enlace inválido o vencido', 'Solicita uno nuevo.'));
+    }
+}
+
+async function descargarCsv(req, res) {
+    try {
+        const { archivo } = verificarTokenDescarga(req.params.token);
+
+        const ruta = path.join(CARPETA_CSV, archivo);
+        await fs.access(ruta);
+
+        return res.download(ruta, 'cupones.csv');
+    } catch (err) {
+        return res.status(400).send(pagina('Enlace inválido o vencido', 'Solicita uno nuevo.'));
+    }
+}
+
+async function getAreaCupon(req, res) {
+    try {
+
+        const area = await AreaModel.findByPk(req.user.id_area);
+
+        if (!area) {
+            return res.status(200).json({
+                area: "sin area"
+            })
+        }
+
+        return res.status(200).json({
+            area: area.nombre
+        });
+
+    } catch (err) {
+        return res.status(500).json({
+            message: "Error al obtener el área",
+            error: err
+        });
+    }
+}
+
+
+
+
+
+
+module.exports = {
+    getCupones,
+    getAllCupones,
+    getCuponById,
+    createCupon,
+    updateCupon,
+    deleteCupon,
+    getJefeInmediato,
+    confirmarAprobacion,
+    revisarPorToken,
+    descargarCsv,
+    getAreaCupon
+};
