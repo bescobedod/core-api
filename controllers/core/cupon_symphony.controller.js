@@ -14,11 +14,11 @@ const hoyGuatemala = () =>
 const soloFecha = fecha => new Date(fecha).toISOString().slice(0, 10);
 
 function estaVigente(cupon) {
-    if (!cupon.fecha_creacion || !cupon.fecha_vencimiento) return false;
+    if (!cupon.fecha_inicio || !cupon.fecha_vencimiento) return false;
 
     const hoy = hoyGuatemala();
 
-    return hoy >= soloFecha(cupon.fecha_creacion) &&
+    return hoy >= soloFecha(cupon.fecha_inicio) &&
         hoy <= soloFecha(cupon.fecha_vencimiento);
 }
 
@@ -62,7 +62,7 @@ async function consultarCuponMonto(req, res) {
             existe: 1,
             montoTotal: Number(cupon.monto ?? 0),
             noDocumento: "",
-            nombre: cupon.usuarioS.first_name +" " + cupon.usuarioS.last_name,
+            nombre: cupon.usuarioS.first_name +" " + cupon.usuarioS.first_last_name,
             tipoVale: "Vale Descuento",
             idValeComida: cupon.id,
             valido: 1,
@@ -119,8 +119,9 @@ async function canjearCupon(req, res) {
 
         if (filasActualizadas === 0) {
             return res.status(404).json({
-                success: false,
-                message: 'Cupón no encontrado o no disponible para canje'
+                existe: 0,
+                error: "El cupón no es valido, verifique los datos:\n- Fecha de inicio y Final\n- Número y Verificador\n- Persona que autorizó"
+
             });
         }
         const cupon = cuponesActualizados[0];
@@ -132,9 +133,10 @@ async function canjearCupon(req, res) {
     } catch (err) {
         console.error('Error al canjear cupón:', err);
 
-        return res.status(500).json({
-            success: false,
-            message: 'Error al canjear el cupón'
+         return res.status(404).json({
+                existe: 0,
+                error: "El cupón no es valido, verifique los datos:\n- Fecha de inicio y Final\n- Número y Verificador\n- Persona que autorizó"
+
         });
     }
 }

@@ -5,7 +5,7 @@ const UsersModel = require('../pioapp/users.model');
 class Cupones extends Model {}
 
 const TIPOS_CUPON = ['INTERNO', 'EXTERNO', 'DONACION'];
-const STATUS = ['PENDIENTE', 'APROBADO', 'DENEGADO'];
+const STATUS = ['PENDIENTE', 'APROBADO', 'DENEGADO','CANJEADO'];
 
 
 Cupones.init({

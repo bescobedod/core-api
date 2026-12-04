@@ -338,6 +338,7 @@ router.post('/cupones',auth,cupones.createCupon);
 router.put('/cupones/:id',auth, cupones.updateCupon);
 router.get('/cupones/aprobador', auth,cupones.getJefeInmediato);
 router.get('/cupones/area', auth,cupones.getAreaCupon);
+router.get('/cupones/all',auth,cupones.getAllCupones);
 
 //NOTIFICACIONES EMAIL
 router.get('/cupones/aprobar/:token',cupones.confirmarAprobacion);
@@ -350,7 +351,7 @@ router.get('/cupones/descargar/:token', cupones.descargarCsv);
 //CUPONES SIMPHONY
 
 router.post('/cupones/simphony',cuponesSimphony.consultarCuponMonto);
-router.put('/cupones/simphony/canjear', auth, cuponesSimphony.canjearCupon);
+router.put('/cupones/simphony/canjear', cuponesSimphony.canjearCupon);
 
 
 

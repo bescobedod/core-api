@@ -21,7 +21,7 @@ function generarUrlGoogleWallet(cupon) {
     }
 
     // Identificador único del pase
-    const objectId = `${ISSUER_ID}.cupon_${cupon.id}`;
+    const objectId = `${ISSUER_ID}.cupones_${cupon.id}`;
 
     const genericObject = {
         id: objectId,
@@ -51,6 +51,11 @@ function generarUrlGoogleWallet(cupon) {
 
         textModulesData: [
             {
+                id: 'serie',
+                header: 'Serie',
+                body: `${cupon.serie}`
+            },
+            {
                 id: 'numero',
                 header: 'Número de cupón',
                 body: `${cupon.id}`
@@ -61,14 +66,9 @@ function generarUrlGoogleWallet(cupon) {
                 body: `${cupon.verificador}`
             },
             {
-                id: 'solicitante',
-                header: 'Solicitante',
-                body: `${cupon.solicitante}`
-            },
-            {
-                id: 'aprobador',
-                header: 'Aprobado por',
-                body: `${cupon.aprobador}`
+                id: 'inicio',
+                header: 'Fecha de inicio',
+                body: `${cupon.fecha_inicio}`
             },
             {
                 id: 'vencimiento',
@@ -79,17 +79,37 @@ function generarUrlGoogleWallet(cupon) {
 
         barcode: {
             type: 'QR_CODE',
-            value: `ALISA-CUPON-${cupon.id}`
-        }
+            value: `{no:${cupon.id}, key:"${cupon.verificador}, tipo:${cupon.tipo}}`
+        },
+
+          
+        hexBackgroundColor: '#ffdd00',
+        // Logo circular, arriba a la izquierda
+        logo: {
+            sourceUri: { uri: 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQgYIS10mzXWcyt45Q8tXswBPwoCsTOiwr-dCkpnfhgKaIekjIPbNDXojI&s=10' },
+            contentDescription: {
+                defaultValue: { language: 'es', value: 'Logo ALISA' }
+            }
+        },
+
+        // Banner
+        heroImage: {
+            sourceUri: { uri: 'https://grupopinulito.com/wp-content/uploads/2023/07/logowebpinulito_2023.webp' },
+            contentDescription: {
+                defaultValue: { language: 'es', value: 'Banner de cupón' }
+            }
+        },
     };
 
-    const claims = {
+     const claims = {
         iss: credentials.client_email,
         aud: 'google',
         origins: [],
         typ: 'savetowallet',
-
         payload: {
+            genericClasses: [
+                { id: CLASS_ID }
+            ],
             genericObjects: [
                 genericObject
             ]

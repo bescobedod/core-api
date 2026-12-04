@@ -38,7 +38,9 @@ function generarCsv(columnas, filas) {
 
 async function crearArchivoCsv(nombreBase, columnas, filas) {
     const marca = new Date().toISOString().slice(0, 10);
-    const nombre = `${nombreBase}_${marca}.csv`;
+    const uuid = crypto.randomUUID();
+
+    const nombre = `${nombreBase}_${marca}_${uuid}.csv`;
     const ruta = path.join(os.tmpdir(), nombre);
 
     const contenido = generarCsv(columnas, filas);
