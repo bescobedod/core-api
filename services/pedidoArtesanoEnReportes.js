@@ -60,6 +60,9 @@ function aBloque(p, unidades, despachos) {
         numero_pedido: p.numero_pedido,
         estado: ESTADO_COMO_TIENDA[p.estado],
         fecha_requerida: fecha,
+        // Los clientes no traen fecha de pedido: se usa la creación en Core (día de Guatemala).
+        fecha_pedido: p.creado_en ? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Guatemala' }).format(new Date(p.creado_en)) : null,
+        fecha_recepcion_tienda: p.estado === 'ENTREGADO' ? p.fecha_entrega || null : null,
         camion_placa: despacho ? despacho.camion_placa : null,
         piloto_nombre: despacho && despacho.piloto_nombre ? despacho.piloto_nombre : (p.nombre_piloto ? acortarNombre(p.nombre_piloto) : null),
         sap_delivery_docentry: p.sap_entrega_docentry || null,

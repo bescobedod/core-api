@@ -34,6 +34,30 @@ function fechaExcel(fechaIso) {
     return anio && mes && dia ? new Date(Date.UTC(anio, mes - 1, dia)) : fechaIso;
 }
 
+// Fecha y hora (Date de la BD) -> fecha de Excel con la hora de Guatemala.
+// ExcelJS escribe en UTC, así que se arma un Date.UTC con la hora local
+// para que en la celda se vea la misma hora que quedó registrada.
+const PARTES_HORA_GUATEMALA = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Guatemala', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+});
+
+function fechaHoraExcel(valor) {
+    if (!valor) return null;
+    const fecha = new Date(valor);
+    if (Number.isNaN(fecha.getTime())) return null;
+
+    const p = Object.fromEntries(PARTES_HORA_GUATEMALA.formatToParts(fecha).map(x => [x.type, Number(x.value)]));
+    return new Date(Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second));
+}
+
+// fecha_pedido (DATEONLY "2026-10-12") -> fecha de Excel.
+function fechaPedidoExcel(valor) {
+    return valor ? fechaExcel(String(valor).slice(0, 10)) : null;
+}
+
+const COLUMNA_FECHA_PEDIDO = { header: 'Fecha de pedido', key: 'fecha_pedido', width: 16, centrada: true, numFmt: 'dd/mm/yyyy' };
+
 // "2026-10-12" -> "12/10/2026", para los títulos de las hojas.
 function fechaTexto(fechaIso) {
     const [anio, mes, dia] = String(fechaIso || '').split('-');
@@ -124,16 +148,24 @@ function filasResumenGeneral(resumenGeneral, codigosAntiguos = new Map()) {
     }));
 }
 
-// conFecha agrega la columna "Fecha de entrega" (reporte por rango).
+// Las tres fechas del pedido van juntas en todas las hojas de detalle:
+// - Fecha de pedido: cuándo la tienda hizo el pedido (fecha_pedido).
+// - Fecha requerida: para cuándo se pidió la entrega (fecha_requerida).
+// - Fecha recepción / no entrega: entregado o parcial = cuándo la tienda
+//   recibió; no entregado = cuándo se marcó. En ruta o sin enviar: vacía.
+const COLUMNA_FECHA_REQUERIDA = { header: 'Fecha requerida', key: 'fecha_requerida', width: 16, centrada: true, numFmt: 'dd/mm/yyyy' };
+
 // conEstado: la columna "Estado" sale con entregas o con pedidos no entregados.
-function columnasDetalle(conEntregas, conFecha, conEstado = conEntregas) {
+function columnasDetalle(conEntregas, conEstado = conEntregas) {
     return [
-        ...(conFecha ? [{ header: 'Fecha de entrega', key: 'fecha', width: 16, centrada: true, numFmt: 'dd/mm/yyyy' }] : []),
         { header: 'Ruta', key: 'ruta', width: 22 },
         { header: 'Código empresa', key: 'codigo_empresa', width: 16, centrada: true },
         { header: 'Tienda', key: 'tienda', width: 32 },
         { header: 'Tipo', key: 'tipo', width: 14 },
         { header: 'N° Pedido', key: 'numero_pedido', width: 18 },
+        COLUMNA_FECHA_PEDIDO,
+        COLUMNA_FECHA_REQUERIDA,
+        { header: 'Fecha recepción / no entrega', key: 'fecha_recepcion', width: 22, centrada: true, numFmt: 'dd/mm/yyyy hh:mm' },
         ...(conEstado ? [{ header: 'Estado', key: 'estado', width: 18 }] : []),
         { header: 'Código', key: 'codigo', width: 14 },
         { header: 'Código antiguo', key: 'codigo_antiguo', width: 16 },
@@ -151,7 +183,8 @@ function columnasDetalle(conEntregas, conFecha, conEstado = conEntregas) {
     ];
 }
 
-// Una fila por artículo de cada pedido. `fecha` (opcional) se repite en cada fila.
+// Una fila por artículo de cada pedido. `fecha` es la fecha requerida de
+// respaldo si el bloque no trae la suya.
 // extras.codigosEmpresa: Map(id_pedido -> "empresa-tienda" de tTienda);
 // extras.codigosAntiguos: Map(codigo_producto -> SWW de SAP).
 function filasDetalle(rutasConBloques, etiquetaEstado, fecha, extras = {}) {
@@ -162,13 +195,15 @@ function filasDetalle(rutasConBloques, etiquetaEstado, fecha, extras = {}) {
         ruta.bloques.forEach((bloque) => {
             bloque.items.forEach((item) => {
                 filas.push({
-                    fecha: fecha ? fechaExcel(fecha) : fecha,
+                    fecha_requerida: fechaPedidoExcel(bloque.fecha_requerida || fecha),
                     ruta: ruta.nombre_ruta,
                     codigo_empresa: codigosEmpresa.get(bloque.id_pedido),
                     tienda: bloque.nombre_tienda,
                     tipo: bloque.label || 'Pedido',
                     numero_pedido: bloque.numero_pedido,
+                    fecha_pedido: fechaPedidoExcel(bloque.fecha_pedido),
                     estado: etiquetaEstado(bloque.estado).texto,
+                    fecha_recepcion: fechaHoraExcel(bloque.fecha_recepcion_tienda),
                     codigo: item.codigo_producto,
                     codigo_antiguo: codigosAntiguos.get(item.codigo_producto),
                     nombre: item.nombre_producto,
@@ -190,8 +225,8 @@ function filasDetalle(rutasConBloques, etiquetaEstado, fecha, extras = {}) {
 
 // Hoja "No entregados": una fila por artículo de cada pedido NO_ENTREGADO.
 // noEntregados son los mismos bloques del detalle (traen nombre_ruta y
-// fecha_requerida). conFecha agrega la columna de fecha (reporte por rango).
-function agregarHojaNoEntregados(libro, noEntregados, { titulo, lineas, conFecha, codigosEmpresa = new Map(), codigosAntiguos = new Map() }) {
+// fecha_requerida). Lleva las mismas tres fechas que la hoja Detalle.
+function agregarHojaNoEntregados(libro, noEntregados, { titulo, lineas, codigosEmpresa = new Map(), codigosAntiguos = new Map() }) {
     const hoja = libro.addWorksheet('No entregados');
     agregarTitulo(hoja, titulo, [
         ...lineas,
@@ -204,7 +239,7 @@ function agregarHojaNoEntregados(libro, noEntregados, { titulo, lineas, conFecha
     }
 
     const filas = noEntregados.flatMap(bloque => bloque.items.map(item => ({
-        fecha: fechaExcel(String(bloque.fecha_requerida || '').slice(0, 10)),
+        fecha_requerida: fechaPedidoExcel(bloque.fecha_requerida),
         ruta: bloque.nombre_ruta,
         piloto: bloque.piloto_nombre || 'Sin asignar',
         camion: bloque.camion_placa || 'Sin asignar',
@@ -212,6 +247,8 @@ function agregarHojaNoEntregados(libro, noEntregados, { titulo, lineas, conFecha
         tienda: bloque.nombre_tienda,
         tipo: bloque.label || 'Pedido',
         numero_pedido: bloque.numero_pedido,
+        fecha_pedido: fechaPedidoExcel(bloque.fecha_pedido),
+        fecha_no_entrega: fechaHoraExcel(bloque.fecha_recepcion_tienda),
         codigo: item.codigo_producto,
         codigo_antiguo: codigosAntiguos.get(item.codigo_producto),
         nombre: item.nombre_producto,
@@ -220,7 +257,6 @@ function agregarHojaNoEntregados(libro, noEntregados, { titulo, lineas, conFecha
     })));
 
     agregarTabla(hoja, [
-        ...(conFecha ? [{ header: 'Fecha de entrega', key: 'fecha', width: 16, centrada: true, numFmt: 'dd/mm/yyyy' }] : []),
         { header: 'Ruta', key: 'ruta', width: 22 },
         { header: 'Piloto', key: 'piloto', width: 30 },
         { header: 'Camión', key: 'camion', width: 12 },
@@ -228,6 +264,9 @@ function agregarHojaNoEntregados(libro, noEntregados, { titulo, lineas, conFecha
         { header: 'Tienda', key: 'tienda', width: 32 },
         { header: 'Tipo', key: 'tipo', width: 14 },
         { header: 'N° Pedido', key: 'numero_pedido', width: 18 },
+        COLUMNA_FECHA_PEDIDO,
+        COLUMNA_FECHA_REQUERIDA,
+        { header: 'Fecha no entrega', key: 'fecha_no_entrega', width: 18, centrada: true, numFmt: 'dd/mm/yyyy hh:mm' },
         { header: 'Código', key: 'codigo', width: 14 },
         { header: 'Código antiguo', key: 'codigo_antiguo', width: 16 },
         { header: 'Artículo', key: 'nombre', width: 44 },
@@ -262,8 +301,8 @@ function construirExcelDetalle({
 
     agregarTabla(
         hojaDetalle,
-        columnasDetalle(conEntregas, false, conEstado),
-        filasDetalle(rutasConBloques, etiquetaEstado, null, { codigosEmpresa, codigosAntiguos })
+        columnasDetalle(conEntregas, conEstado),
+        filasDetalle(rutasConBloques, etiquetaEstado, fecha, { codigosEmpresa, codigosAntiguos })
     );
 
     // ---- Carga por ruta (solo Pollo) ----
@@ -287,7 +326,6 @@ function construirExcelDetalle({
     agregarHojaNoEntregados(libro, noEntregados, {
         titulo: 'Pedidos no entregados',
         lineas: [`Fecha Entrega: ${fechaTexto(fecha)}`, descripcionFiltros].filter(Boolean),
-        conFecha: false,
         codigosEmpresa,
         codigosAntiguos
     });
@@ -348,7 +386,7 @@ function construirExcelDetalleRango({
     agregarTitulo(hojaDetalle, 'Detalle de Pedidos por Rango de Fechas', [lineaRango, descripcionFiltros]);
     agregarTabla(
         hojaDetalle,
-        columnasDetalle(conEntregas, true, conEstado),
+        columnasDetalle(conEntregas, conEstado),
         fechas.flatMap(f => filasDetalle(f.rutasConBloques, etiquetaEstado, f.fecha, { codigosEmpresa, codigosAntiguos }))
     );
 
@@ -379,7 +417,6 @@ function construirExcelDetalleRango({
     agregarHojaNoEntregados(libro, noEntregados, {
         titulo: 'Pedidos no entregados',
         lineas: [lineaRango, descripcionFiltros].filter(Boolean),
-        conFecha: true,
         codigosEmpresa,
         codigosAntiguos
     });
