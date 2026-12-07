@@ -37,6 +37,7 @@ const gruposArticulosInsumos = require('../controllers/core/grupo_articulos_insu
 const auth = require('../middlewares/auth.js');
 const upload = require('../middlewares/upload.js');
 const rateLimit = require('express-rate-limit');
+const { fncBasicAuth } = require('../middlewares/basicAuth.js');
 
 // Limita cuántas veces se puede llamar el procesamiento de archivo de pedidos
 // POS en una ventana de tiempo, ya que es una operación costosa (I/O + varias
@@ -344,17 +345,16 @@ router.get('/cupones/wallet/:id/:verificador', cupones.getUrlWallet);
 
 
 //NOTIFICACIONES EMAIL
-router.get('/cupones/aprobar/:token',cupones.confirmarAprobacion);
-router.post('/cupones/aprobar/:token', cupones.revisarPorToken);
+router.get('/cupones/aprobar/:token', cupones.revisarPorToken);
+router.get('/cupones/denegar/:token', cupones.revisarPorToken);
 router.get('/cupones/descargar/:token', cupones.descargarCsv);
 
 
 
 
 //CUPONES SIMPHONY
-
-router.post('/cupones/simphony',cuponesSimphony.consultarCuponMonto);
-router.put('/cupones/simphony/canjear', cuponesSimphony.canjearCupon);
+router.post('/cupones/simphony',fncBasicAuth,cuponesSimphony.consultarCuponMonto);
+router.put('/cupones/simphony/canjear',fncBasicAuth, cuponesSimphony.canjearCupon);
 
 
 

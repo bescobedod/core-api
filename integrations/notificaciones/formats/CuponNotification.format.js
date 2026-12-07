@@ -135,6 +135,9 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
     const linkAprobar = texto.revisar
         ? `${process.env.APP_NOTIFICATIONS}/cupones/aprobar/${firmarTokenAprobacion(cupon)}`
         : null;
+    const linkDenegar = texto.revisar
+        ? `${process.env.APP_NOTIFICATIONS}/cupones/denegar/${firmarTokenAprobacion(cupon)}`
+        : null;
 
     const linkGoogle = texto.wallet
         ? generarUrlGoogleWallet(cupon)
@@ -143,13 +146,18 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
     const logoWallet = `${process.env.AWS_S3}cupones/es419_add_to_google_wallet_add-wallet-badge.png`;
 
     // Botón para revisar solicitud
-    const botonRevisar = !linkAprobar ? '' : `
-        <p style="margin:24px 0;">
-            <a href="${linkAprobar}"
-               style="display:inline-block;background:#2183AE;color:#ffffff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:bold;">
-                ${texto.revisar}
-            </a>
-        </p>`;
+    const botonesRevision = !linkAprobar ? '' : `
+    <p style="margin:24px 0;text-align:center;">
+        <a href="${linkAprobar}"
+           style="display:inline-block;background:#2183AE;color:#ffffff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:bold;margin-right:10px;">
+            ✓ Aceptar
+        </a>
+
+        <a href="${linkDenegar}"
+           style="display:inline-block;background:#DC3545;color:#ffffff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:bold;">
+            ✕ Denegar
+        </a>
+    </p>`;
 
     // Botón Google Wallet
     const botonWallet = !linkGoogle ? '' : `
@@ -197,7 +205,7 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
 
         ${tabla}
 
-        ${botonRevisar}
+        ${botonesRevision}
 
         ${botonWallet}
 

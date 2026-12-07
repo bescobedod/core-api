@@ -61,10 +61,7 @@ async function getAprobador(identifier) {
 
 async function notificarCupones({
     cuponesCreados,
-    cantidad,
-    serie,
-    emailSolicitante,
-    emailAprobador,
+    cantidad,   
     usuario,
 
 }) {
@@ -81,15 +78,17 @@ async function notificarCupones({
             const linkDescarga =
                 `${process.env.APP_NOTIFICATIONS}/cupones/descargar/${tokenDescarga}`;
 
-            if (emailSolicitante) {
+            const cupon = cuponesCreados[0];
+
+            if (cupon.email_solicitante) {
                 
                 await enviarCorreo({
                     emisor: 'ALISA',
-                    emailReceptor: emailSolicitante,
+                    emailReceptor: cupon.email_solicitante,
                     asunto: 'CUPONES GENERADOS',
                     bodyHtml: buildCuponesDescargaHtml({
                         cantidad: cuponesCreados.length,
-                        serie,
+                        serie:cupon.serie,
                         linkDescarga
                     })
                 });

@@ -189,13 +189,22 @@ async function getAllCupones(req, res) {
             distinct: true
         });
 
+        const data = rows.map(cupon => {
+            const item = cupon.toJSON();
+            const esPropio = item.solicitante == req.user.codigo_user;
+            return {
+                ...item,
+                propio: esPropio
+            };
+        });
+
         return res.status(200).json({
             success: true,
             total: count,
             page,
             limit,
             totalPages: Math.ceil(count / limit),
-            data: rows
+            data: data
         });
 
     } catch (err) {
@@ -340,10 +349,7 @@ async function createCupon(req, res) {
 
         await notificarCupones({
             cuponesCreados,
-            cantidad: cantidadNum,
-            serie,
-            emailSolicitante: email_solicitante,
-            emailAprobador: email_aprobador,
+            cantidad: cantidadNum,       
             usuario: req.user
         });
 
@@ -426,12 +432,8 @@ async function updateCupon(req, res) {
         if (cambioStatus && cupon.email_solicitante) {
             await notificarCupones({
                 cuponesCreados: cupon,
-                cantidad: 1,
-                serie: cupon.serie,
-                emailSolicitante: cupon.email_solicitante,
-                emailAprobador: cupon.email_aprobador,
-                usuario: req.user,
-                status: cupon.status
+                cantidad: 1,             
+                usuario: req.user                
             });
         }
 
@@ -547,33 +549,46 @@ async function confirmarAprobacion(req, res) {
 async function revisarPorToken(req, res) {
     try {
         const { cuponId } = verificarTokenAprobacion(req.params.token);
-        const cupon = await Cupones.findOne({ where: { id: cuponId } });
 
-        if (!cupon) return res.status(404).send(pagina('Cupón no encontrado', ''));
+        const cupon = await Cupones.findOne({
+            where: { id: cuponId }
+        });
+
+        if (!cupon)
+            return res.status(404).send(pagina('Cupón no encontrado', ''));
+
         if (cupon.status !== 'PENDIENTE')
-            return res.send(pagina('Solicitud ya procesada', `Estado actual: ${cupon.status}`));
+            return res.send(pagina(
+                'Solicitud ya procesada',
+                `Estado actual: ${cupon.status}`
+            ));
 
-        const accion = req.body?.accion === 'DENEGAR' ? 'DENEGAR' : 'APROBAR';
+        const accion = req.path.includes('/denegar/')
+            ? 'DENEGAR'
+            : 'APROBAR';
 
-        await cupon.update({ status: accion === 'DENEGAR' ? 'DENEGADO' : 'APROBADO' });
+        const nuevoStatus = accion === 'DENEGAR'
+            ? 'DENEGADO'
+            : 'APROBADO';
+
+        await cupon.update({ status: nuevoStatus });
 
         await notificarCupones({
             cuponesCreados: cupon,
-            cantidad: 1,
-            serie: cupon.serie,
-            emailSolicitante: cupon.email_solicitante,
-            emailAprobador: cupon.email_aprobador,
-            usuario: req.user,
-            status: cupon.status
+            cantidad: 1,     
+            usuario: req.user,         
         });
-
 
         return res.send(pagina(
             accion === 'DENEGAR' ? 'Cupón denegado' : 'Cupón aprobado',
             'La respuesta quedó registrada.'
         ));
+
     } catch (err) {
-        return res.status(400).send(pagina('Enlace inválido o vencido', 'Solicita uno nuevo.'));
+        console.error(err);
+        return res.status(400).send(
+            pagina('Enlace inválido o vencido', 'Solicita uno nuevo.')
+        );
     }
 }
 

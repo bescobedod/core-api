@@ -23,8 +23,8 @@ Cupones.init({
     monto:              { type: DataTypes.DECIMAL(12, 2), allowNull: false },
     monto_total:        { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
 
-    fecha_inicio:       { type: DataTypes.DATE, allowNull: true },
-    fecha_vencimiento:  { type: DataTypes.DATE, allowNull: true },
+    fecha_inicio:       { type: DataTypes.DATEONLY, allowNull: true },
+    fecha_vencimiento:  { type: DataTypes.DATEONLY, allowNull: true },
     fecha_canjeo:       { type: DataTypes.DATE, allowNull: true },
     fecha_creacion:     { type: DataTypes.DATE, allowNull: true },
 
