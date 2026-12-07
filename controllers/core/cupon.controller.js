@@ -14,6 +14,7 @@ const { generarUrlGoogleWallet, generarUrlCorta } = require('../../services/goog
 
 
 
+
 const REQUIRED_ALWAYS = ['tipo', 'serie', 'monto', 'fecha_inicio', 'fecha_vencimiento'];
 const REQUIRED_BY_SERIE = {
     INTERNO: ['motivo'],
@@ -149,7 +150,7 @@ async function getAllCupones(req, res) {
                 'first_last_name',
                 'second_last_name'
             ],
-            required: tipoConsulta === 'solicitante'
+            required: tipoConsulta === 'solicitante'  || tipoConsulta  == 'general'
         };
 
         const usuarioA = {
@@ -162,7 +163,7 @@ async function getAllCupones(req, res) {
                 'first_last_name',
                 'second_last_name'
             ],
-            required: tipoConsulta === 'aprobador'
+            required: tipoConsulta === 'aprobador' || tipoConsulta  == 'general'
         };
 
         // FIX: Restrict each query to the authenticated user.
