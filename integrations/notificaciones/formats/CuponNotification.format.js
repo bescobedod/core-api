@@ -22,56 +22,127 @@ const fila = (etiqueta, valor) => `
     </tr>`;
 
 
+
 function buildCuponAprobacionHtml(cupon, solicitante) {
+    const emailSolicitante = cupon.email_solicitante;
+    const emailAprobador = cupon.email_aprobador;
 
     const textos = {
         'EXTERNO-APROBADO': {
             titulo: 'Información de cupón',
             descripcion: 'Se le ha compartido un cupón con la siguiente información:',
             footer: 'Este cupón ha sido generado para uso externo.',
-            wallet: true
+            wallet: true,
+            notificarA: emailSolicitante,
+            mostrarFilas: [
+                'serie',
+                'numero',
+                'verificador',
+                'vigencia',
+                'monto',
+                'solicitante',
+                'motivo'
+            ]
         },
+
         'INTERNO-PENDIENTE': {
             titulo: 'Solicitud de aprobación de cupón interno',
             descripcion: 'Se ha solicitado la aprobación del siguiente cupón interno:',
             footer: 'Puedes revisar y aprobar esta solicitud desde la plataforma.',
-            revisar: 'Revisar solicitud'
+            revisar: 'Revisar solicitud',
+            notificarA: emailAprobador,
+            mostrarFilas: [
+                'serie',
+                'numero',
+                'verificador',
+                'vigencia',
+                'monto',
+                'solicitante',
+                'motivo'
+            ]
         },
+
         'INTERNO-APROBADO': {
             titulo: 'Cupón aprobado',
             descripcion: 'Se ha aprobado el siguiente cupón:',
             footer: 'Puedes descargar el cupón a tu billetera.',
-            wallet: true
+            wallet: true,
+            notificarA: emailSolicitante,
+            mostrarFilas: [
+                'serie',
+                'numero',
+                'verificador',
+                'vigencia',
+                'monto',
+                'solicitante',
+                'motivo'
+            ]
         },
+
         'INTERNO-DENEGADO': {
             titulo: 'Solicitud de aprobación de cupón interno',
             descripcion: 'Su cupón ha sido denegado.',
-            mostrarTabla: true
+            notificarA: emailSolicitante,
+            mostrarFilas: [
+                'serie',
+                'numero',
+                'verificador',
+                'vigencia',
+                'monto',
+                'solicitante',
+                'motivo'
+            ]
         },
+
         'DONACION-APROBADO': {
             titulo: 'Notificación de cupón por donación',
             descripcion: 'Se ha generado el siguiente cupón por donación:',
-            wallet: true
+            wallet: true,
+            notificarA: emailSolicitante,
+            mostrarFilas: [
+                'serie',
+                'numero',
+                'vigencia',
+                'monto'
+            ]
         },
+
         DEFAULT: {
             titulo: 'Solicitud de aprobación de cupón',
             descripcion: 'Se ha solicitado la aprobación del siguiente cupón:',
             footer: 'Puedes revisar esta solicitud desde la plataforma.',
-            revisar: 'Revisar'
+            revisar: 'Revisar',
+            notificarA: emailSolicitante,
+            mostrarFilas: [
+                'serie',
+                'numero',
+                'verificador',
+                'vigencia',
+                'monto',
+                'solicitante',
+                'motivo'
+            ]
         }
     };
 
-    const clave = [cupon.tipo, cupon.status].filter(Boolean).join('-').toUpperCase();
+    const clave = [cupon.tipo, cupon.status]
+        .filter(Boolean)
+        .join('-')
+        .toUpperCase();
+
     const texto = textos[clave] ?? textos.DEFAULT;
 
     const linkAprobar = texto.revisar
         ? `${process.env.APP_NOTIFICATIONS}/cupones/aprobar/${firmarTokenAprobacion(cupon)}`
         : null;
 
-    const linkGoogle = texto.wallet ? generarUrlGoogleWallet(cupon) : null;
+    const linkGoogle = texto.wallet
+        ? generarUrlGoogleWallet(cupon)
+        : null;
 
-    const logoWallet = `${process.env.AWS_S3}cupones/es419_add_to_google_wallet_add-wallet-badge.png` ;
+    const logoWallet = `${process.env.AWS_S3}cupones/es419_add_to_google_wallet_add-wallet-badge.png`;
 
+    // Botón para revisar solicitud
     const botonRevisar = !linkAprobar ? '' : `
         <p style="margin:24px 0;">
             <a href="${linkAprobar}"
@@ -80,37 +151,67 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
             </a>
         </p>`;
 
+    // Botón Google Wallet
     const botonWallet = !linkGoogle ? '' : `
         <p style="margin:24px 0;">
             <a href="${linkGoogle}" target="_blank" style="display:inline-block;text-decoration:none;">
-                <img src="${logoWallet}" alt="Agregar a la Billetera de Google"
-                     height="48" style="display:block;height:48px;width:auto;border:0;" />
+                <img src="${logoWallet}"
+                     alt="Agregar a la Billetera de Google"
+                     height="48"
+                     style="display:block;height:48px;width:auto;border:0;" />
             </a>
         </p>`;
 
-    const tabla = texto.mostrarTabla === false ? '' : `
+    // Definición de todas las filas disponibles
+    const filas = {
+        serie: () => fila('Serie', cupon.serie),
+        numero: () => fila('Número', cupon.id ?? '-'),
+        verificador: () => fila('Verificador', cupon.verificador),
+        vigencia: () => fila(
+            'Vigencia',
+            `${formatFecha(cupon.fecha_inicio)} al ${formatFecha(cupon.fecha_vencimiento)}`
+        ),
+        monto: () => fila('Monto', formatMonto(cupon.monto)),
+        solicitante: () => fila('Solicitante', solicitante),
+        motivo: () => fila('Motivo', cupon.motivo ?? '-')
+    };
+
+    // Construir tabla según las filas configuradas
+    const mostrarFilas = texto.mostrarFilas ?? Object.keys(filas);
+
+    const tabla = `
         <table style="border-collapse:collapse;width:100%;font-size:14px;">
-            ${fila('Serie', cupon.serie)}
-            ${fila('Número', cupon.id ?? '-')}
-            ${fila('Verificador', cupon.verificador)}
-            ${fila('Vigencia', `${formatFecha(cupon.fecha_inicio)} al ${formatFecha(cupon.fecha_vencimiento)}`)}
-            ${fila('Monto', formatMonto(cupon.monto))}
-            ${fila('Solicitante', solicitante)}
-            ${fila('Motivo', cupon.motivo ?? '-')}
+            ${mostrarFilas
+                .map(campo => filas[campo]?.() ?? '')
+                .join('')}
         </table>`;
 
-    return `
+    // Cuerpo del correo
+    const html = `
     <div style="font-family:Arial,Helvetica,sans-serif;color:#374151;max-width:600px;">
-        <h2 style="color:#2183AE;margin-bottom:8px;">${texto.titulo}</h2>
+        <h2 style="color:#2183AE;margin-bottom:8px;">
+            ${texto.titulo}
+        </h2>
+
         <p>${texto.descripcion}</p>
+
         ${tabla}
+
         ${botonRevisar}
+
         ${botonWallet}
+
         <p style="font-size:12px;color:#6b7280;margin-top:16px;">
             ${texto.footer ? `${texto.footer}<br><br>` : ''}
             Este es un mensaje automático, por favor no respondas a este correo.
         </p>
     </div>`;
+
+    return {
+        notificarA: texto.notificarA ?? null,
+        html
+    };
 }
+
 
 export { buildCuponAprobacionHtml };

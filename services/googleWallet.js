@@ -28,7 +28,7 @@ function generarUrlGoogleWallet(cupon) {
     }
 
     // Identificador único del pase
-    const objectId = `${ISSUER_ID}.cupones_${cupon.id}`;
+    const objectId = `${ISSUER_ID}.cupones_${cupon.id}_${cupon.verificador}`;
 
     const genericObject = {
         id: objectId,

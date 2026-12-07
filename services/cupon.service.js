@@ -30,7 +30,7 @@ async function guardarCupones(datos, cantidad = 1,req) {
                 aprobador: datos.tipo == "INTERNO"?  aprobador:solicitante, //En el caso externo o donacion no hay proceso de aprobaion
                 status: datos.status,
                 email_solicitante: datos.email_solicitante,
-                email_aprobador: datos.tipo == "INTERNO"?   datos.email_aprobador: datos.email_solicitante,
+                email_aprobador:    datos.email_aprobador,
                 fecha_creacion: new Date()
             }, { transaction });
 
@@ -69,7 +69,7 @@ async function notificarCupones({
 
 }) {
     try {
-        return true;
+        
         if (cantidad > 1) {
             const archivo = await crearArchivoCsv(
                 'cupones',
@@ -98,23 +98,19 @@ async function notificarCupones({
             return;
         }
 
-        const nuevoCupon = cuponesCreados;
+        const nuevoCupon = cuponesCreados;     
 
-      
-
-        const bodyHtml = buildCuponAprobacionHtml(
+        const email = buildCuponAprobacionHtml(
             nuevoCupon,
             usuario?.nombre ?? 'Usuario',                   
         );
-
-
-
-        if (emailAprobador) {            
+        
+        if (email.notificarA) {            
             await enviarCorreo({
                 emisor: 'ALISA',
-                emailReceptor: emailAprobador,
+                emailReceptor: email.notificarA,
                 asunto: 'CUPON POLLO PINULITO',
-                bodyHtml
+                bodyHtml: email.html
             });
         }
 
