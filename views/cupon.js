@@ -1,4 +1,7 @@
-export const pagina = (titulo, mensaje, boton = '', imagen = 'https://pinulito.com.sv/wp-content/uploads/2026/01/LOGO-PINULITO-POLLO-FRITO.webp') => `
+const logoPinulito = `${process.env.AWS_S3}cupones/logo-pinulito.webp` ;
+
+
+export const pagina = (titulo, mensaje, boton = '', imagen = logoPinulito) => `
 <!DOCTYPE html>
 <html lang="es">
 <head>
@@ -23,8 +26,8 @@ export const pagina = (titulo, mensaje, boton = '', imagen = 'https://pinulito.c
 
   /* El degradado se ve si la imagen no carga */
   .imagen {
-    background: url('${imagen}') center / cover no-repeat,
-                linear-gradient(135deg, #4f46e5, #06b6d4);
+    background: url('${imagen}') ,
+    linear-gradient(135deg, #FFD700 100%, #FFC400 10%, #FFB300 0%);
   }
 
   .panel {

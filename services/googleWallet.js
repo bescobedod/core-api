@@ -2,6 +2,13 @@
 const jwt = require('jsonwebtoken');
 const fs = require('fs');
 const path = require('path');
+const QRCode = require('qrcode');
+
+
+const BANNER = `${process.env.AWS_S3}cupones/banner.webp` ;
+const LOGO = `${process.env.AWS_S3}cupones/logo-original.jpg` ;
+
+
 
 const credentials = JSON.parse(
     fs.readFileSync(
@@ -86,7 +93,7 @@ function generarUrlGoogleWallet(cupon) {
         hexBackgroundColor: '#ffdd00',
         // Logo circular, arriba a la izquierda
         logo: {
-            sourceUri: { uri: 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQgYIS10mzXWcyt45Q8tXswBPwoCsTOiwr-dCkpnfhgKaIekjIPbNDXojI&s=10' },
+            sourceUri: { uri: LOGO},
             contentDescription: {
                 defaultValue: { language: 'es', value: 'Logo ALISA' }
             }
@@ -94,7 +101,7 @@ function generarUrlGoogleWallet(cupon) {
 
         // Banner
         heroImage: {
-            sourceUri: { uri: 'https://grupopinulito.com/wp-content/uploads/2023/07/logowebpinulito_2023.webp' },
+            sourceUri: { uri: BANNER },
             contentDescription: {
                 defaultValue: { language: 'es', value: 'Banner de cupón' }
             }
@@ -128,6 +135,17 @@ function generarUrlGoogleWallet(cupon) {
     return `https://pay.google.com/gp/v/save/${jwtFirmado}`;
 }
 
+function generarUrlCorta(cupon) {
+  if (!cupon) throw new Error('Cupón no encontrado');
+  if (cupon.status !== 'APROBADO') throw new Error('El cupón debe estar aprobado');
+
+  return `${process.env.PUBLIC_API_URL}/cupones/wallet/${cupon.id}/${encodeURIComponent(cupon.verificador)}`;
+}
+
+
+
+
+
 module.exports = {
-    generarUrlGoogleWallet
+    generarUrlGoogleWallet,generarUrlCorta
 };

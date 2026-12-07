@@ -70,7 +70,7 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
 
     const linkGoogle = texto.wallet ? generarUrlGoogleWallet(cupon) : null;
 
-    const logoWallet = 'https://TU-BUCKET.s3.TU-REGION.amazonaws.com/public/google-wallet.png';
+    const logoWallet = `${process.env.AWS_S3}cupones/es419_add_to_google_wallet_add-wallet-badge.png` ;
 
     const botonRevisar = !linkAprobar ? '' : `
         <p style="margin:24px 0;">

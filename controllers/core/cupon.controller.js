@@ -10,6 +10,7 @@ const { CARPETA_CSV, verificarTokenDescarga } = require('../../integrations/noti
 const { guardarCupones, getAprobador, notificarCupones } = require('../../services/cupon.service.js');
 const { isEmpty } = require('../../utils/formatters.js');
 const { pagina } = require('../../views/cupon.js');
+const { generarUrlGoogleWallet, generarUrlCorta } = require('../../services/googleWallet.js');
 
 
 
@@ -310,8 +311,8 @@ async function createCupon(req, res) {
                 cuponesCreados = await guardarCupones({
                     ...req.body,
                     montoNum,
-                    status: 'APROBADO',                   
-                }, cantidadNum,req);
+                    status: 'APROBADO',
+                }, cantidadNum, req);
                 break;
             case "INTERNO":
                 cuponesCreados = await guardarCupones({
@@ -343,7 +344,7 @@ async function createCupon(req, res) {
             serie,
             emailSolicitante: email_solicitante,
             emailAprobador: email_aprobador,
-            usuario: req.user                     
+            usuario: req.user
         });
 
         return res.status(201).json({
@@ -420,13 +421,13 @@ async function updateCupon(req, res) {
 
         await cupon.update(datosActualizacion);
 
-       
+
 
         if (cambioStatus && cupon.email_solicitante) {
             await notificarCupones({
-                cuponesCreados,
-                cantidad: cantidadNum,
-                serie,
+                cuponesCreados: cupon,
+                cantidad: 1,
+                serie: cupon.serie,
                 emailSolicitante: cupon.email_solicitante,
                 emailAprobador: cupon.email_aprobador,
                 usuario: req.user,
@@ -546,7 +547,7 @@ async function confirmarAprobacion(req, res) {
 async function revisarPorToken(req, res) {
     try {
         const { cuponId } = verificarTokenAprobacion(req.params.token);
-        const cupon = await Cupones.findOne({ where: { id:cuponId } });
+        const cupon = await Cupones.findOne({ where: { id: cuponId } });
 
         if (!cupon) return res.status(404).send(pagina('Cupón no encontrado', ''));
         if (cupon.status !== 'PENDIENTE')
@@ -557,13 +558,13 @@ async function revisarPorToken(req, res) {
         await cupon.update({ status: accion === 'DENEGAR' ? 'DENEGADO' : 'APROBADO' });
 
         await notificarCupones({
-                cuponesCreados:cupon,
-                cantidad: 1,
-                serie:cupon.serie,
-                emailSolicitante: cupon.email_solicitante,
-                emailAprobador: cupon.email_aprobador,
-                usuario: req.user,
-                status: cupon.status
+            cuponesCreados: cupon,
+            cantidad: 1,
+            serie: cupon.serie,
+            emailSolicitante: cupon.email_solicitante,
+            emailAprobador: cupon.email_aprobador,
+            usuario: req.user,
+            status: cupon.status
         });
 
 
@@ -614,6 +615,33 @@ async function getAreaCupon(req, res) {
 
 
 
+//LINK Descarga cupones
+async function getRedirectUrl(req, res) {
+    try {
+        const cuponId = req.params.id;
+        const cupon = await Cupones.findOne({ where: { id: cuponId } });
+        return res.status(200).json({ url: generarUrlCorta(cupon) });
+    } catch (e) {
+        return res.status(400).json({ error: e.message });
+    }
+}
+
+async function getUrlWallet(req, res) {
+    const cuponId = req.params.id;
+    const cupon = await Cupones.findOne({ where: { id: cuponId } });
+
+    if (!cupon || String(cupon.verificador) !== req.params.verificador) {
+        return res.status(404).send('Cupón no encontrado');
+    }
+
+    try {
+        return res.redirect(302, generarUrlGoogleWallet(cupon));
+    } catch (e) {
+        return res.status(400).send(e.message);
+    }
+};
+
+
 
 
 
@@ -628,5 +656,7 @@ module.exports = {
     confirmarAprobacion,
     revisarPorToken,
     descargarCsv,
-    getAreaCupon
+    getAreaCupon,
+    getUrlWallet,
+    getRedirectUrl
 };

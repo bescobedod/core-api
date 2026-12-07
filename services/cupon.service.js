@@ -1,10 +1,9 @@
-const { firmarTokenAprobacion, buildCuponAprobacionHtml } = require('../integrations/notificaciones/formats/CuponNotification.format');
+const { buildCuponAprobacionHtml } = require('../integrations/notificaciones/formats/CuponNotification.format');
 const { crearArchivoCsv, firmarTokenDescarga, buildCuponesDescargaHtml,COLUMNAS_CUPONES } = require('../integrations/notificaciones/formats/CuponNotificationFile.format');
 const { enviarCorreo } = require('../integrations/notificaciones/mailClient');
 const Cupones = require('../models/pioapp/tbl_cupones.model');
 const UsersModel = require('../models/pioapp/users.model');
 const { generarVerificador } = require('../utils/cryptof');
-const { generarUrlGoogleWallet } = require('./googleWallet');
 
 
 async function guardarCupones(datos, cantidad = 1,req) {
@@ -70,6 +69,7 @@ async function notificarCupones({
 
 }) {
     try {
+        return true;
         if (cantidad > 1) {
             const archivo = await crearArchivoCsv(
                 'cupones',

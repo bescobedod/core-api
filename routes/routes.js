@@ -339,6 +339,9 @@ router.put('/cupones/:id',auth, cupones.updateCupon);
 router.get('/cupones/aprobador', auth,cupones.getJefeInmediato);
 router.get('/cupones/area', auth,cupones.getAreaCupon);
 router.get('/cupones/all',auth,cupones.getAllCupones);
+router.get('/cupones/wallet/:id',auth, cupones.getRedirectUrl);
+router.get('/cupones/wallet/:id/:verificador', cupones.getUrlWallet);
+
 
 //NOTIFICACIONES EMAIL
 router.get('/cupones/aprobar/:token',cupones.confirmarAprobacion);

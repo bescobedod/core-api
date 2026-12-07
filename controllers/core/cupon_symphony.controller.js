@@ -29,60 +29,62 @@ function estaVigente(cupon) {
 // ======================================
 async function consultarCuponMonto(req, res) {
     try {
-
         const { serieCupon, idVale, verificador } = req.body;
-        const atr = ['first_name', 'second_name', 'first_last_name', 'second_last_name'];
+
         const cupon = await Cupones.findOne({
+            attributes: [
+                'id',
+                'monto',
+                'fecha_inicio',
+                'fecha_vencimiento',               
+               
+            ],
             where: {
                 serie: serieCupon,
                 id: idVale,
                 verificador: verificador,
                 status: "APROBADO"
-
             },
             include: [
-                { model: UsersModel, as: 'usuarioS', attributes: atr, required: false },
-                { model: UsersModel, as: 'usuarioA', attributes: atr, required: false }
+                {
+                    model: UsersModel,
+                    as: 'usuarioS',
+                    attributes: ['first_name', 'first_last_name'],
+                    required: false
+                }
+                
             ],
+            benchmark: true
         });
 
         if (!cupon || !estaVigente(cupon)) {
             return res.status(404).json({
                 existe: 0,
                 error: "El cupón no es valido, verifique los datos:\n- Fecha de inicio y Final\n- Número y Verificador\n- Persona que autorizó"
-
             });
         }
 
-
-
         return res.status(200).json({
-
-
             existe: 1,
             montoTotal: Number(cupon.monto ?? 0),
             noDocumento: "",
-            nombre: cupon.usuarioS.first_name +" " + cupon.usuarioS.first_last_name,
+            nombre: `${cupon.usuarioS?.first_name ?? ''} ${cupon.usuarioS?.first_last_name ?? ''}`.trim(),
             tipoVale: "Vale Descuento",
             idValeComida: cupon.id,
             valido: 1,
             fechaCanje: null,
             tda_nombre: "",
             mensaje: 'Asegurese de verificar la identidad de la persona indicada.'
-
         });
 
-
-
     } catch (err) {
+        console.error('Error consultarCuponMonto:', err);
 
         return res.status(500).json({
             existe: 0,
             error: "El cupón no es valido, verifique los datos:\n- Fecha de inicio y Final\n- Número y Verificador\n- Persona que autorizó"
         });
     }
-
-
 }
 
 // ======================================
