@@ -65,8 +65,7 @@ async function notificarCupones({
     usuario,
 
 }) {
-    try {
-        return true;
+    try {    
         if (cantidad > 1) {
             const archivo = await crearArchivoCsv(
                 'cupones',

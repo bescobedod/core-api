@@ -328,11 +328,9 @@ router.get('/pilotoClienteSap/buscarClientes', auth, pilotoClienteSap.buscarClie
 
 
 //ACTIVE DIRECTORY
-router.get('/actived/users',active.getUsers)
+router.get('/actived/users',auth,active.getUsers)
 router.get('/actived/manager',auth,active.getManager)
-router.get('/actived/employees/:user',active.getEmployees)
-
-
+router.get('/actived/employees/:user',auth,active.getEmployees)
 //CUPONES
 router.get('/cupones',auth,cupones.getCupones);
 router.post('/cupones',auth,cupones.createCupon);
@@ -342,16 +340,10 @@ router.get('/cupones/area', auth,cupones.getAreaCupon);
 router.get('/cupones/all',auth,cupones.getAllCupones);
 router.get('/cupones/wallet/:id',auth, cupones.getRedirectUrl);
 router.get('/cupones/wallet/:id/:verificador', cupones.getUrlWallet);
-
-
 //NOTIFICACIONES EMAIL
 router.get('/cupones/aprobar/:token', cupones.revisarPorToken);
 router.get('/cupones/denegar/:token', cupones.revisarPorToken);
 router.get('/cupones/descargar/:token', cupones.descargarCsv);
-
-
-
-
 //CUPONES SIMPHONY
 router.post('/cupones/simphony',fncBasicAuth,cuponesSimphony.consultarCuponMonto);
 router.put('/cupones/simphony/canjear',fncBasicAuth, cuponesSimphony.canjearCupon);
