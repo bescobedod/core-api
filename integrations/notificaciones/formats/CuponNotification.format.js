@@ -39,8 +39,7 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
                 'numero',
                 'verificador',
                 'vigencia',
-                'monto',
-                'solicitante',
+                'monto',                
                 'motivo'
             ]
         },
@@ -64,7 +63,7 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
 
         'INTERNO-APROBADO': {
             titulo: 'Cupón aprobado',
-            descripcion: 'Se ha aprobado el siguiente cupón:',
+            descripcion: 'Se ha APROBADO el siguiente cupón:',
             footer: 'Puedes descargar el cupón a tu billetera.',
             wallet: true,
             notificarA: emailSolicitante,
@@ -73,23 +72,21 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
                 'numero',
                 'verificador',
                 'vigencia',
-                'monto',
-                'solicitante',
+                'monto',                
                 'motivo'
             ]
         },
 
-        'INTERNO-DENEGADO': {
+        'INTERNO-DENEGADO': { 
             titulo: 'Solicitud de aprobación de cupón interno',
-            descripcion: 'Su cupón ha sido denegado.',
+            descripcion: 'Su cupón ha sido DENEGADO.',
             notificarA: emailSolicitante,
             mostrarFilas: [
                 'serie',
                 'numero',
                 'verificador',
                 'vigencia',
-                'monto',
-                'solicitante',
+                'monto',               
                 'motivo'
             ]
         },

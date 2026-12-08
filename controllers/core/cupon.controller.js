@@ -260,18 +260,10 @@ async function createCupon(req, res) {
         const {
             tipo,
             serie,
-            monto,
-            motivo,
-            documento,
-            portador,
-            descripcion,
+            monto,          
             cantidad,
             fecha_inicio,
-            fecha_vencimiento,
-            fecha_canjeo,
-            status,
-            email_aprobador,
-            email_solicitante
+            fecha_vencimiento,         
         } = req.body;
 
         // Required fields for this serie
