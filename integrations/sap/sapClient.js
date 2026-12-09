@@ -750,7 +750,8 @@ async function consultarArticulosInsumosPorCodigo(codigos) {
                     ItemCode: item.ItemCode,
                     ItemName: item.ItemName,
                     SalesUnit: item.SalesUnit,
-                    activo: item.Frozen === 'N' && item.Valid === 'Y',
+                    // Service Layer devuelve 'tNO'/'tYES'; se acepta también 'N'/'Y'.
+                    activo: ['N', 'tNO'].includes(item.Frozen) && ['Y', 'tYES'].includes(item.Valid),
                     grupo_sap: item.ItemGroups?.GroupName || null
                 });
             }
