@@ -65,7 +65,7 @@ function generarUrlGoogleWallet(cupon) {
             {
                 id: 'numero',
                 header: 'Número de cupón',
-                body: `${cupon.id}`
+                body: `${cupon.numero}`
             },
             {
                 id: 'verificador',

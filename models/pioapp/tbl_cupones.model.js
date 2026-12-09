@@ -12,6 +12,7 @@ Cupones.init({
     id:                 { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true, allowNull: false },
     tipo:               { type: DataTypes.ENUM(...TIPOS_CUPON),  allowNull: false,    defaultValue: 'INTERNO',    validate: { isIn: [TIPOS_CUPON] }
 },
+    numero:             { type: DataTypes.INTEGER, allowNull: false },
     serie:              { type: DataTypes.STRING(100), allowNull: false },
     verificador:        { type: DataTypes.STRING(100), allowNull: true },
 
@@ -21,7 +22,7 @@ Cupones.init({
     descripcion:        { type: DataTypes.STRING(120), allowNull: true },
 
     monto:              { type: DataTypes.DECIMAL(12, 2), allowNull: false },
-    monto_total:        { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: 0 },
+    
 
     fecha_inicio:       { type: DataTypes.DATEONLY, allowNull: true },
     fecha_vencimiento:  { type: DataTypes.DATEONLY, allowNull: true },
@@ -37,6 +38,9 @@ Cupones.init({
 
     empresa:            { type: DataTypes.STRING(200), allowNull: true },
     tienda_canje:       { type: DataTypes.STRING(200), allowNull: true },
+
+
+
 }, {
     sequelize: sequelizePioApp,
     tableName: 'tbl_cupones',

@@ -33,13 +33,14 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
             descripcion: 'Se le ha compartido un cupón con la siguiente información:',
             footer: 'Este cupón ha sido generado para uso externo.',
             wallet: true,
+            descargarPdf: true,
             notificarA: emailSolicitante,
             mostrarFilas: [
                 'serie',
                 'numero',
                 'verificador',
                 'vigencia',
-                'monto',                
+                'monto',
                 'motivo'
             ]
         },
@@ -66,18 +67,19 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
             descripcion: 'Se ha APROBADO el siguiente cupón:',
             footer: 'Puedes descargar el cupón a tu billetera.',
             wallet: true,
+            descargarPdf: true,
             notificarA: emailSolicitante,
             mostrarFilas: [
                 'serie',
                 'numero',
                 'verificador',
                 'vigencia',
-                'monto',                
+                'monto',
                 'motivo'
             ]
         },
 
-        'INTERNO-DENEGADO': { 
+        'INTERNO-DENEGADO': {
             titulo: 'Solicitud de aprobación de cupón interno',
             descripcion: 'Su cupón ha sido DENEGADO.',
             notificarA: emailSolicitante,
@@ -86,7 +88,7 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
                 'numero',
                 'verificador',
                 'vigencia',
-                'monto',               
+                'monto',
                 'motivo'
             ]
         },
@@ -95,10 +97,12 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
             titulo: 'Notificación de cupón por donación',
             descripcion: 'Se ha generado el siguiente cupón por donación:',
             wallet: true,
+            descargarPdf: true,
             notificarA: emailSolicitante,
             mostrarFilas: [
                 'serie',
                 'numero',
+                'verificador',
                 'vigencia',
                 'monto'
             ]
@@ -136,6 +140,10 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
         ? `${process.env.APP_NOTIFICATIONS}/cupones/denegar/${firmarTokenAprobacion(cupon)}`
         : null;
 
+    const linkDescargarPdf = texto.descargarPdf
+        ? `${process.env.APP_NOTIFICATIONS}/cupones/pdf/${firmarTokenAprobacion(cupon)}`
+        : null;
+
     const linkGoogle = texto.wallet
         ? generarUrlGoogleWallet(cupon)
         : null;
@@ -158,19 +166,30 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
 
     // Botón Google Wallet
     const botonWallet = !linkGoogle ? '' : `
-        <p style="margin:24px 0;">
-            <a href="${linkGoogle}" target="_blank" style="display:inline-block;text-decoration:none;">
-                <img src="${logoWallet}"
-                     alt="Agregar a la Billetera de Google"
-                     height="48"
-                     style="display:block;height:48px;width:auto;border:0;" />
-            </a>
-        </p>`;
+    <td style="padding:0 12px 0 0;vertical-align:middle;">
+        <a href="${linkGoogle}" target="_blank" style="display:inline-block;text-decoration:none;">
+            <img src="${logoWallet}" alt="Agregar a la Billetera de Google" height="48"
+                 style="display:block;height:48px;width:auto;border:0;" />
+        </a>
+    </td>`;
+    //Boton descarga pdf
+    const botonPdf = !linkDescargarPdf ? '' : `
+    <td style="vertical-align:middle;">
+        <a href="${linkDescargarPdf}" target="_blank"
+           style="display:inline-block;height:48px;line-height:48px;padding:0 24px;background-color:#000000;color:#ffffff;font-family:Arial,sans-serif;font-size:15px;font-weight:bold;text-decoration:none;border-radius:24px;white-space:nowrap;">
+            &#11015; Descargar PDF
+        </a>
+    </td>`;
+
+    const botones = !botonWallet && !botonPdf ? '' : `
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0;">
+        <tr>${botonWallet}${botonPdf}</tr>
+    </table>`;
 
     // Definición de todas las filas disponibles
     const filas = {
         serie: () => fila('Serie', cupon.serie),
-        numero: () => fila('Número', cupon.id ?? '-'),
+        numero: () => fila('Número', cupon.numero ?? '-'),
         verificador: () => fila('Verificador', cupon.verificador),
         vigencia: () => fila(
             'Vigencia',
@@ -187,8 +206,8 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
     const tabla = `
         <table style="border-collapse:collapse;width:100%;font-size:14px;">
             ${mostrarFilas
-                .map(campo => filas[campo]?.() ?? '')
-                .join('')}
+            .map(campo => filas[campo]?.() ?? '')
+            .join('')}
         </table>`;
 
     // Cuerpo del correo
@@ -203,8 +222,9 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
         ${tabla}
 
         ${botonesRevision}
+      
 
-        ${botonWallet}
+        ${botones}
 
         <p style="font-size:12px;color:#6b7280;margin-top:16px;">
             ${texto.footer ? `${texto.footer}<br><br>` : ''}

@@ -1,5 +1,7 @@
+const { ACCIONES } = require('../../models/pioapp/tbl_cupon_historial.model');
 const Cupones = require('../../models/pioapp/tbl_cupones.model');
 const UsersModel = require('../../models/pioapp/users.model');
+const { actualizarCupon } = require('../../services/cupon.service');
 
 
 
@@ -33,7 +35,7 @@ async function consultarCuponMonto(req, res) {
 
         const cupon = await Cupones.findOne({
             attributes: [
-                'id',
+                'numero',
                 'monto',
                 'fecha_inicio',
                 'fecha_vencimiento',               
@@ -41,7 +43,7 @@ async function consultarCuponMonto(req, res) {
             ],
             where: {
                 serie: serieCupon,
-                id: idVale,
+                numero: idVale,
                 verificador: verificador,
                 status: "APROBADO"
             },
@@ -70,7 +72,7 @@ async function consultarCuponMonto(req, res) {
             noDocumento: "",
             nombre: `${cupon.usuarioS?.first_name ?? ''} ${cupon.usuarioS?.first_last_name ?? ''}`.trim(),
             tipoVale: "Vale Descuento",
-            idValeComida: cupon.id,
+            idValeComida: cupon.numero,
             valido: 1,
             fechaCanje: null,
             tda_nombre: "",
@@ -94,51 +96,46 @@ async function canjearCupon(req, res) {
     try {
         const { serieCupon, idVale, verificador } = req.body;
 
-        if (!serieCupon || !idVale || !verificador) {
-            return res.status(400).json({
-                success: false,
-                message: 'Serie, id y verificador son obligatorios'
-            });
-        }
-
-        const [filasActualizadas, cuponesActualizados] = await Cupones.update(
-            { status: 'CANJEADO', fecha_canjeo: new Date(), empresa: req.body.empresa, tienda_canje: req.body.tienda },
-            {
-                where: {
-                    serie: serieCupon,
-                    id: idVale,
-                    verificador,
-                    status: 'APROBADO'
-                },
-                returning: true,
-                limit: 1,
-                logging: (sql, options) => {
-                    console.log('SQL:', sql);
-                    console.log('Valores:', options.bind);
-                }
+        const cupon = await Cupones.findOne({
+            where: {
+                serie:serieCupon,
+                numero:idVale,
+                verificador,
+                status: 'APROBADO'
             }
-        );
+        });
 
-        if (filasActualizadas === 0) {
+        if (!cupon) {
             return res.status(404).json({
-                existe: 0,
-                error: "El cupón no es valido, verifique los datos:\n- Fecha de inicio y Final\n- Número y Verificador\n- Persona que autorizó"
-
+                success: false,
+                message: 'Cupón no encontrado o no está aprobado.'
             });
         }
-        const cupon = cuponesActualizados[0];
+
+        const cuponActualizado = await actualizarCupon({
+            id: cupon.id,
+            datosActualizacion: {
+                status: 'CANJEADO',
+                fecha_canjeo: new Date(),
+                empresa: req.body.empresa,
+                tienda_canje: req.body.tienda
+            },
+            accion: ACCIONES.CANJEO,
+            observacion: `Cupón canjeado en ${req.body.empresa}, tienda ${req.body.tienda}`,
+            req
+        });
+
         return res.status(200).json({
             validado: 1,
             montoTotal: cupon.monto
         });
 
-    } catch (err) {
-        console.error('Error al canjear cupón:', err);
+    } catch (error) {
+        console.error('Error al canjear cupón:', error);
 
-         return res.status(404).json({
-                existe: 0,
-                error: "El cupón no es valido, verifique los datos:\n- Fecha de inicio y Final\n- Número y Verificador\n- Persona que autorizó"
-
+        return res.status(500).json({
+            success: false,
+            message: 'Error al canjear el cupón.'
         });
     }
 }

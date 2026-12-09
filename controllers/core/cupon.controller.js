@@ -4,13 +4,14 @@ const AreaModel = require('../../models/pioapp/tbl_area.model');
 const { Op } = require('sequelize');
 const path = require('path');
 const fs = require('fs/promises');
-const { enviarCorreo } = require('../../integrations/notificaciones/mailClient');
 const { verificarTokenAprobacion } = require('../../integrations/notificaciones/formats/CuponNotification.format.js');
 const { CARPETA_CSV, verificarTokenDescarga } = require('../../integrations/notificaciones/formats/CuponNotificationFile.format.js');
-const { guardarCupones, getAprobador, notificarCupones } = require('../../services/cupon.service.js');
+const { guardarCupones, getAprobador, notificarCupones, registrarHistorial, actualizarCupon } = require('../../services/cupon.service.js');
 const { isEmpty } = require('../../utils/formatters.js');
 const { pagina } = require('../../views/cupon.js');
 const { generarUrlGoogleWallet, generarUrlCorta } = require('../../services/googleWallet.js');
+const { generarCuponPdf } = require('../../services/cuponPdf.js');
+const { ACCIONES, HistorialCupones } = require('../../models/pioapp/tbl_cupon_historial.model.js');
 
 
 
@@ -86,7 +87,7 @@ async function getAllCupones(req, res) {
 
     const {
         tipoConsulta = 'general',
-        id,
+        numero,
         serie,
         verificador,
         desde,
@@ -107,8 +108,8 @@ async function getAllCupones(req, res) {
 
         const where = {};
 
-        if (id?.trim()) {
-            where.id = id.trim();
+        if (numero?.trim()) {
+            where.numero = numero.trim();
         }
 
         if (serie?.trim()) {
@@ -150,7 +151,7 @@ async function getAllCupones(req, res) {
                 'first_last_name',
                 'second_last_name'
             ],
-            required: tipoConsulta === 'solicitante'  || tipoConsulta  == 'general'
+            required: tipoConsulta != "general"
         };
 
         const usuarioA = {
@@ -163,7 +164,7 @@ async function getAllCupones(req, res) {
                 'first_last_name',
                 'second_last_name'
             ],
-            required: tipoConsulta === 'aprobador' || tipoConsulta  == 'general'
+            required: tipoConsulta != "general"
         };
 
         // FIX: Restrict each query to the authenticated user.
@@ -182,7 +183,7 @@ async function getAllCupones(req, res) {
             where,
             include: [usuarioS, usuarioA],
             order: [
-                ['fecha_creacion', 'DESC'],
+
                 ['id', 'DESC']
             ],
             limit,
@@ -260,10 +261,10 @@ async function createCupon(req, res) {
         const {
             tipo,
             serie,
-            monto,          
+            monto,
             cantidad,
             fecha_inicio,
-            fecha_vencimiento,         
+            fecha_vencimiento,
         } = req.body;
 
         // Required fields for this serie
@@ -342,9 +343,10 @@ async function createCupon(req, res) {
 
         await notificarCupones({
             cuponesCreados,
-            cantidad: cantidadNum,       
+            cantidad: cantidadNum,
             usuario: req.user
         });
+
 
         return res.status(201).json({
             success: true,
@@ -370,29 +372,12 @@ async function createCupon(req, res) {
 // ======================================
 async function updateCupon(req, res) {
     try {
-
         const { id } = req.params;
 
-        const cupon = await Cupones.findByPk(id);
-
-        if (!cupon) {
-            return res.status(404).json({
-                success: false,
-                message: 'Cupón no encontrado'
-            });
-        }
-        const statusAnterior = cupon.status;
         const camposPermitidos = [
-            'serie',
-            'numero',
-            'verificador',
-            'monto',
-            'fecha_creacion',
-            'fecha_vencimiento',
-            'fecha_canjeo',
-            'solicitante',
-            'aprobador',
-            'status'
+            'serie', 'numero', 'verificador', 'monto',
+            'fecha_creacion', 'fecha_vencimiento',
+            'fecha_canjeo', 'solicitante', 'aprobador', 'status'
         ];
 
         const datosActualizacion = {};
@@ -403,30 +388,42 @@ async function updateCupon(req, res) {
             }
         }
 
-        if (
-            datosActualizacion.monto !== undefined &&
+        if (datosActualizacion.monto !== undefined &&
             (!Number.isFinite(Number(datosActualizacion.monto)) ||
-                Number(datosActualizacion.monto) <= 0)
-        ) {
+                Number(datosActualizacion.monto) <= 0)) {
             return res.status(400).json({
                 success: false,
                 message: 'El monto debe ser un número mayor que cero'
             });
         }
 
+        const cuponActual = await Cupones.findByPk(id);
+
+        if (!cuponActual) {
+            return res.status(404).json({
+                success: false,
+                message: 'Cupón no encontrado'
+            });
+        }
+
         const cambioStatus =
             datosActualizacion.status !== undefined &&
-            datosActualizacion.status !== statusAnterior;
+            datosActualizacion.status !== cuponActual.status;
 
-        await cupon.update(datosActualizacion);
-
-
+        const cupon = await actualizarCupon({
+            id,
+            datosActualizacion,
+            usuario: req.user,
+            accion: ACCIONES.MODIFICACION,
+            observacion: 'Se modificó el cupón',
+            req
+        });
 
         if (cambioStatus && cupon.email_solicitante) {
             await notificarCupones({
                 cuponesCreados: cupon,
-                cantidad: 1,             
-                usuario: req.user                
+                cantidad: 1,
+                usuario: req.user
             });
         }
 
@@ -445,7 +442,6 @@ async function updateCupon(req, res) {
         });
     }
 }
-
 
 // ======================================
 // DELETE - Eliminar un cupón
@@ -543,37 +539,38 @@ async function revisarPorToken(req, res) {
     try {
         const { cuponId } = verificarTokenAprobacion(req.params.token);
 
-        const cupon = await Cupones.findOne({
-            where: { id: cuponId }
-        });
+        const cuponActual = await Cupones.findByPk(cuponId);
 
-        if (!cupon)
+        if (!cuponActual)
             return res.status(404).send(pagina('Cupón no encontrado', ''));
 
-        if (cupon.status !== 'PENDIENTE')
+        if (cuponActual.status !== 'PENDIENTE')
             return res.send(pagina(
                 'Solicitud ya procesada',
-                `Estado actual: ${cupon.status}`
+                `Estado actual: ${cuponActual.status}`
             ));
 
-        const accion = req.path.includes('/denegar/')
-            ? 'DENEGAR'
-            : 'APROBAR';
+        const esDenegacion = req.path.includes('/denegar/');
 
-        const nuevoStatus = accion === 'DENEGAR'
-            ? 'DENEGADO'
-            : 'APROBADO';
+        const nuevoStatus = esDenegacion ? 'DENEGADO' : 'APROBADO';
 
-        await cupon.update({ status: nuevoStatus });
+        const cupon = await actualizarCupon({
+            id: cuponId,
+            datosActualizacion: { status: nuevoStatus },
+            usuario: req.user || { codigo_user: cuponActual.aprobador },
+            accion: esDenegacion ? ACCIONES.RECHAZO : ACCIONES.APROBACION,
+            observacion: esDenegacion ? 'Cupón denegado' : 'Cupón aprobado',
+            req
+        });
 
         await notificarCupones({
             cuponesCreados: cupon,
-            cantidad: 1,     
-            usuario: req.user,         
+            cantidad: 1,
+            usuario: req.user
         });
 
         return res.send(pagina(
-            accion === 'DENEGAR' ? 'Cupón denegado' : 'Cupón aprobado',
+            esDenegacion ? 'Cupón denegado' : 'Cupón aprobado',
             'La respuesta quedó registrada.'
         ));
 
@@ -623,6 +620,9 @@ async function getAreaCupon(req, res) {
 
 
 
+
+
+
 //LINK Descarga cupones
 async function getRedirectUrl(req, res) {
     try {
@@ -650,6 +650,84 @@ async function getUrlWallet(req, res) {
 };
 
 
+//LINK PDF
+async function descargarPdf(req, res) {
+    const { cuponId } = verificarTokenAprobacion(req.params.token);
+
+    try {
+        const cupon = await Cupones.findByPk(cuponId, {
+            include: [
+                {
+                    model: UsersModel,
+                    as: 'usuarioS',
+                    attributes: [
+                        'codigo_user',
+                        'first_name',
+                        'second_name',
+                        'first_last_name',
+                        'second_last_name'
+                    ],
+                    required: true
+                },
+                {
+                    model: UsersModel,
+                    as: 'usuarioA',
+                    attributes: [
+                        'codigo_user',
+                        'first_name',
+                        'second_name',
+                        'first_last_name',
+                        'second_last_name'
+                    ],
+                    required: true
+                }
+            ]
+        });
+        if (!cupon) return res.status(404).send("Cupón no encontrado");
+
+        const pdf = await generarCuponPdf(cupon);
+        res.setHeader("Content-Type", "application/pdf");
+        res.setHeader(
+            "Content-Disposition",
+            `attachment; filename="CUPON-${cupon.serie}-${cupon.id}.pdf"`
+        );
+        res.send(pdf);
+    } catch (error) {
+        console.error(error);
+        res.status(500).send("No se pudo generar el PDF");
+    }
+}
+
+
+async function getHistorialCupon(req, res) {
+    try {
+        const { id } = req.params;
+
+        const historial = await HistorialCupones.findAll({
+            where: { cupon_id: id },
+            include: [{
+                model: UsersModel,
+                as: 'usuario',
+                attributes: ['codigo_user']
+            }],
+            order: [['fecha_accion', 'DESC']]
+        });
+
+        return res.status(200).json({
+            success: true,
+            data: historial
+        });
+
+    } catch (err) {
+        console.error('Error al consultar historial:', err);
+
+        return res.status(500).json({
+            success: false,
+            message: 'Error al consultar el historial'
+        });
+    }
+}
+
 
 
 
@@ -666,5 +744,7 @@ module.exports = {
     descargarCsv,
     getAreaCupon,
     getUrlWallet,
-    getRedirectUrl
+    getRedirectUrl,
+    descargarPdf,
+    getHistorialCupon
 };
