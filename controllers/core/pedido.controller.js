@@ -225,9 +225,17 @@ async function crearPedidoActivoFijo(req, res) {
     const t = await sequelizeCore.transaction();
 
     try {
+        // La tienda puede tener una ruta de INSUMOS y otra de VERDURA activas a
+        // la vez: Activo Fijo se despacha como Insumos, así que solo vale la de
+        // INSUMOS (sin el filtro, findOne podía devolver la de verduras).
         const asignacionRuta = await TiendaRutaInsumosModel.findOne({
             where: { id_tienda_pdv: id_tienda, fecha_fin_asignacion: null },
-            include: [{ model: CatalogoRutaInsumosModel, as: 'ruta' }],
+            include: [{
+                model: CatalogoRutaInsumosModel,
+                as: 'ruta',
+                where: { tipo_ruta: 'INSUMOS' },
+                required: true
+            }],
             transaction: t
         });
 
