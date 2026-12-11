@@ -54,18 +54,19 @@ async function guardarCupones(datos, cantidad = 1, req) {
             const verificador = await generarVerificador(cupon.numero, datos.serie);
 
             await cupon.update({ verificador }, { transaction });
-
+            let mensajeRegistro = cantidad ==1?`Se creo 1 cupon` : `Se crearon ${cantidad} cupones de esta serie`
+            await registrarHistorial(
+                {
+                    cupon: cupon, usuario: req.user.codigo_user, accion: ACCIONES.CREACION, observacion: mensajeRegistro,
+                    datosAnteriores: { serie: cupon.serie, status: cupon.status },
+                    datosNuevos: { serie: cupon.serie, status: cupon.status },
+                    req, transaction
+                }
+            );
             creados.push(cupon);
         }
-        const cuponH = Array.isArray(creados) ? creados[0] : creados;
-        await registrarHistorial(
-            {
-                cupon:cuponH, usuario: req.user, accion: ACCIONES.CREACION, observacion: `Se crearon ${cantidad} cupones`,
-                datosAnteriores: { monto: cuponH.monto, status: cuponH.status },
-                datosNuevos: { monto: cuponH.monto, status: cuponH.status },
-                req, transaction
-            }
-        );
+
+
         return cantidad === 1 ? creados[0] : creados;
     });
 }
@@ -75,7 +76,9 @@ async function actualizarCupon({
     datosActualizacion,
     accion = ACCIONES.MODIFICACION,
     observacion,
-    req
+    req,
+    usuario,    
+    origen = 'WEB'
 }) {
     const transaction = await sequelizePioApp.transaction();
 
@@ -109,13 +112,14 @@ async function actualizarCupon({
 
         await registrarHistorial({
             cupon,
-            usuario: req.user ?? '',
+            usuario: usuario ?? '',
             accion,
             observacion,
             datosAnteriores,
             datosNuevos,
             req,
-            transaction
+            transaction,
+            origen
         });
 
         await transaction.commit();
@@ -150,13 +154,14 @@ async function registrarHistorial({
     datosAnteriores = null,
     datosNuevos = null,
     req,
-    transaction
+    transaction,
+    origen ='WEB'
 }) {
 
     return await HistorialCupones.create({
 
         cupon_id: cupon.id,
-        usuario_id: usuario.codigo_user ?? '',
+        usuario_id: usuario ?? '',
         accion,
         observacion,
 
@@ -164,7 +169,7 @@ async function registrarHistorial({
         datos_nuevos: datosNuevos,
 
         ip_usuario: req?.ip || null,
-        origen_accion: 'WEB',
+        origen_accion: origen,
         fecha_accion: new Date()
 
     }, { transaction });
@@ -235,4 +240,4 @@ async function notificarCupones({
 
 
 
-module.exports = { guardarCupones, getAprobador, notificarCupones ,actualizarCupon};
+module.exports = { guardarCupones, getAprobador, notificarCupones, actualizarCupon };

@@ -40,6 +40,7 @@ const upload = require('../middlewares/upload.js');
 const rateLimit = require('express-rate-limit');
 const { fncBasicAuth } = require('../middlewares/basicAuth.js');
 const  cuponMigration  = require('../controllers/core/cupon_migration.controller.js');
+const { logApi } = require('../middlewares/log.js');
 
 
 
@@ -351,8 +352,8 @@ router.get('/cupones/denegar/:token', cupones.revisarPorToken);
 router.get('/cupones/descargar/:token', cupones.descargarCsv);
 router.get('/cupones/pdf/:token', cupones.descargarPdf);
 //CUPONES SIMPHONY
-router.post('/cupones/simphony',fncBasicAuth,cuponesSimphony.consultarCuponMonto);
-router.put('/cupones/simphony/canjear',fncBasicAuth, cuponesSimphony.canjearCupon);
+router.post('/cupones/simphony',fncBasicAuth,logApi,cuponesSimphony.consultarCuponMonto);
+router.put('/cupones/simphony/canjear',fncBasicAuth, logApi, cuponesSimphony.canjearCupon);
 //Migracion
 router.get('/vales-comida', cuponMigration.getVale);
 

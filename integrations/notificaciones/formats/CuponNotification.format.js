@@ -213,7 +213,7 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
     // Cuerpo del correo
     const html = `
     <div style="font-family:Arial,Helvetica,sans-serif;color:#374151;max-width:600px;">
-        <h2 style="color:#2183AE;margin-bottom:8px;">
+        <h2 style="color:#ffdd00;margin-bottom:8px;">
             ${texto.titulo}
         </h2>
 

@@ -28,7 +28,7 @@ function generarUrlGoogleWallet(cupon) {
     }
 
     // Identificador único del pase
-    const objectId = `${ISSUER_ID}.cupones_${cupon.id}_${cupon.verificador}`;
+    const objectId = `${ISSUER_ID}.cupones_${cupon.id}_${cupon.serie}_${cupon.numero}_${cupon.verificador}`;
 
     const genericObject = {
         id: objectId,
@@ -91,7 +91,7 @@ function generarUrlGoogleWallet(cupon) {
 
           
         hexBackgroundColor: '#ffdd00',
-        // Logo circular, arriba a la izquierda
+        // Logo
         logo: {
             sourceUri: { uri: LOGO},
             contentDescription: {
@@ -108,7 +108,7 @@ function generarUrlGoogleWallet(cupon) {
         },
     };
 
-     const claims = {
+    const claims = {
         iss: credentials.client_email,
         aud: 'google',
         origins: [],

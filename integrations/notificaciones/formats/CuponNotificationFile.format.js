@@ -10,7 +10,7 @@ const SECRET = process.env.CUPON_APPROVAL_SECRET ?? 'unsecretomuylarog';
 const CARPETA_CSV =os.tmpdir();
 const COLUMNAS_CUPONES = [
     { titulo: 'Serie',        campo: 'serie' },
-    { titulo: 'Número',       campo: 'id' },
+    { titulo: 'Número',       campo: 'numero' },
     { titulo: 'Verificador',  campo: 'verificador' },
     { titulo: 'Documento',    campo: 'documento' },
     { titulo: 'Portador',     campo: 'portador' },  

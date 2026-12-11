@@ -416,7 +416,8 @@ async function updateCupon(req, res) {
             usuario: req.user,
             accion: ACCIONES.MODIFICACION,
             observacion: 'Se modificó el cupón',
-            req
+            req,
+            usuario: req.user.codigo_user
         });
 
         if (cambioStatus && cupon.email_solicitante) {
@@ -478,11 +479,14 @@ async function deleteCupon(req, res) {
 }
 
 async function getJefeInmediato(req, res) {
+    
     const aprobador = await getAprobador(req.user.id_jefe);
     if (!aprobador) {
-        return res.status(404).json({
-            success: false,
-            message: 'Jefe inmediato no encontrado'
+        return res.status(200).json( {
+            nombre: "",
+            codigo: "",
+            mail_jefe: "",
+            mail_solicitante: req.user.email_office
         });
     }
     return res.status(200).json(
@@ -556,11 +560,12 @@ async function revisarPorToken(req, res) {
 
         const cupon = await actualizarCupon({
             id: cuponId,
-            datosActualizacion: { status: nuevoStatus },
-            usuario: req.user || { codigo_user: cuponActual.aprobador },
+            datosActualizacion: { status: nuevoStatus },            
             accion: esDenegacion ? ACCIONES.RECHAZO : ACCIONES.APROBACION,
             observacion: esDenegacion ? 'Cupón denegado' : 'Cupón aprobado',
-            req
+            req,
+            usuario: cuponActual.aprobador ?? 'CORREO',
+            origen: 'CORREO'
         });
 
         await notificarCupones({

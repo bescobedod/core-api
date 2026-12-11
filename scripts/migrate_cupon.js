@@ -10,8 +10,9 @@ const { generarVerificador } = require('../utils/cryptof');
 const DRY = process.argv.includes('--dry');
 const SERIE_COMIDA = 'INTERNO';     
 const SERIE_EXTERNO = 'EXTERNO';  
-const MIGRACION = 'MIGRACION'; 
+const MIGRACION = 'AL9914'; 
 const LOTE = 500;
+
 
 const hoy = () => {
     const d = new Date();
@@ -35,7 +36,7 @@ async function  mapComida(v) {
         fecha_vencimiento: v.fechaFin,
         fecha_creacion: v.fechaCrea,
         solicitante: cortar(v.solicitante ?? MIGRACION, 100),
-        aprobador: cortar(v.autorizadoPor ?? MIGRACION, 100),
+        aprobador: cortar(v.aprobador ?? MIGRACION, 100),
         status: v.autorizadoPor ? 'APROBADO' : 'PENDIENTE',
     };
 }
@@ -55,7 +56,7 @@ async function mapExterno(v) {
         fecha_inicio: v.fechaInicio,
         fecha_vencimiento: v.fechaFin,
         solicitante: cortar(v.solicitante ?? MIGRACION, 100),
-        aprobador: MIGRACION,
+        aprobador:  cortar(v.solicitante ?? MIGRACION, 100),
         status: 'APROBADO',
     };
 }

@@ -107,8 +107,8 @@ async function canjearCupon(req, res) {
 
         if (!cupon) {
             return res.status(404).json({
-                success: false,
-                message: 'Cupón no encontrado o no está aprobado.'
+                existe: 0,
+                mensaje: MENSAJE_INVALIDO
             });
         }
 
@@ -122,7 +122,8 @@ async function canjearCupon(req, res) {
             },
             accion: ACCIONES.CANJEO,
             observacion: `Cupón canjeado en ${req.body.empresa}, tienda ${req.body.tienda}`,
-            req
+            req,
+            usuario: 'SIMPHONY'
         });
 
         return res.status(200).json({
