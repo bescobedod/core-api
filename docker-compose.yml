@@ -67,9 +67,9 @@ services:
 
       # Frontend / API
       PUBLIC_API_URL: ${PUBLIC_API_URL}
-    volumes:
+    ##volumes:
       ##- ${PEM_PATH:-/home/ubuntu/global-bundle.pem}:/app/certs/global-bundle.pem
-      - ${WALLET_JSON_PATH}:/app/credentials/google-wallet.json:ro  
+      ##- ${WALLET_JSON_PATH}:/app/credentials/google-wallet.json:ro  
     networks:
       - backend-network
 

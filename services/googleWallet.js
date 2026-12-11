@@ -10,13 +10,27 @@ const LOGO = `${process.env.AWS_S3}cupones/logo-original.jpg` ;
 
 
 
-const credentials = JSON.parse(
-    fs.readFileSync(
-        path.resolve(process.env.GOOGLE_WALLET_CREDENTIALS),
-        'utf8'
-    )
-);
+let credentials;
 
+try {
+    const credentialsPath = path.resolve(
+        process.env.GOOGLE_WALLET_CREDENTIALS
+    );
+
+    console.log('Google Wallet credentials path:', credentialsPath);
+
+    credentials = JSON.parse(
+        fs.readFileSync(credentialsPath, 'utf8')
+    );
+
+    console.log('Google Wallet credentials loaded successfully');
+
+} catch (error) {
+    console.error('Error loading Google Wallet credentials:');
+    console.error('Error code:', error.code);
+    console.error('Error message:', error.message);
+    credentials = null;
+}
 const ISSUER_ID = process.env.GOOGLE_WALLET_ISSUER_ID;
 const CLASS_ID = process.env.GOOGLE_WALLET_CLASS_ID;
 
