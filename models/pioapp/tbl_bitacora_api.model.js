@@ -19,7 +19,7 @@ BitacoraApi.init({
     fecha:          { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW }
 }, {
     sequelize: sequelizePioApp,
-    tableName: 'tbl_bitacora_api',
+    tableName: 'log_bitacora_api',
     schema: 'log',
     timestamps: false,
     indexes: [

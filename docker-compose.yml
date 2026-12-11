@@ -9,7 +9,7 @@ services:
     ports:
       - "5001:5000"
     env_file:
-      - .env
+      - stack.env
     volumes:
       - /home/ubuntu/global-bundle.pem:/app/certs/global-bundle.pem
     restart: unless-stopped
