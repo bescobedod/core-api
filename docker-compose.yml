@@ -16,6 +16,7 @@ services:
       DB_HOST: ${DB_HOST}
       DB_PORT: ${DB_PORT}
       DB_SSL: ${DB_SSL}
+      DB_CONNECTION: ${DB_CONNECTION}
 
       # Second database
       DB_SECOND_CONNECTION: ${DB_SECOND_CONNECTION}
@@ -67,7 +68,11 @@ services:
       # Frontend / API
       PUBLIC_API_URL: ${PUBLIC_API_URL}
     volumes:
-      - /home/ubuntu/global-bundle.pem:/app/certs/global-bundle.pem
-      - /home/ubuntu/credentials/google-wallet.json:/app/credentials/google-wallet.json:ro
-      - /home/ubuntu/certs/samba-ca.pem:/app/certs/samba-ca.pem:ro
-    restart: unless-stopped
+      ##- ${PEM_PATH:-/home/ubuntu/global-bundle.pem}:/app/certs/global-bundle.pem
+      - ${WALLET_JSON_PATH}:/app/credentials/google-wallet.json:ro  
+    networks:
+      - backend-network
+
+networks:
+  backend-network:
+    external: true
