@@ -7,5 +7,67 @@ services:
       dockerfile: Dockerfile
     container_name: core-api
     ports:
-      - "5001:5000"   
+      - "5001:5000"
+    environment:
+      PORT: ${PORT}
+      DB_DATABASE: ${DB_DATABASE}
+      DB_USERNAME: ${DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT}
+      DB_SSL: ${DB_SSL}
+
+      # Second database
+      DB_SECOND_CONNECTION: ${DB_SECOND_CONNECTION}
+      DB_SECOND_HOST: ${DB_SECOND_HOST}
+      DB_SECOND_PORT: ${DB_SECOND_PORT}
+      DB_SECOND_DATABASE: ${DB_SECOND_DATABASE}
+      DB_SECOND_USERNAME: ${DB_SECOND_USERNAME}
+      DB_SECOND_PASSWORD: ${DB_SECOND_PASSWORD}
+
+      # Third database
+      DB_THIRD_DATABASE: ${DB_THIRD_DATABASE}
+      DB_THIRD_USERNAME: ${DB_THIRD_USERNAME}
+      DB_THIRD_PASSWORD: ${DB_THIRD_PASSWORD}
+      DB_THIRD_HOST: ${DB_THIRD_HOST}
+      DB_THIRD_PORT: ${DB_THIRD_PORT}
+      DB_THIRD_CONNECTION: ${DB_THIRD_CONNECTION}
+
+      # Fourth database
+      DB_FOURTH_DATABASE: ${DB_FOURTH_DATABASE}
+      DB_FOURTH_USERNAME: ${DB_FOURTH_USERNAME}
+      DB_FOURTH_PASSWORD: ${DB_FOURTH_PASSWORD}
+      DB_FOURTH_HOST: ${DB_FOURTH_HOST}
+      DB_FOURTH_PORT: ${DB_FOURTH_PORT}
+      DB_FOURTH_CONNECTION: ${DB_FOURTH_CONNECTION}
+
+      # Security
+      DB_SECRET_KEY: ${DB_SECRET_KEY}
+      TOKEN_URL: ${TOKEN_URL}
+      CLIENT_ID: ${CLIENT_ID}
+      CLIENT_SECRET: ${CLIENT_SECRET}
+      CUPON_APPROVAL_SECRET: ${CUPON_APPROVAL_SECRET}
+      BASIC_AUTH_PASSWORD: ${BASIC_AUTH_PASSWORD}
+
+      # Notifications
+      ACTIVED_URL: ${ACTIVED_URL}
+      BASIC_NOTI_AUTH_USER: ${BASIC_NOTI_AUTH_USER}
+      BASIC_NOTI_AUTH_PASS: ${BASIC_NOTI_AUTH_PASS}
+      MAIL_SERVICE_URL: ${MAIL_SERVICE_URL}
+      APP_NOTIFICATIONS: ${APP_NOTIFICATIONS}
+
+      # Google Wallet
+      GOOGLE_WALLET_ISSUER_ID: ${GOOGLE_WALLET_ISSUER_ID}
+      GOOGLE_WALLET_CLASS_ID: ${GOOGLE_WALLET_CLASS_ID}
+      GOOGLE_WALLET_CREDENTIALS: ${GOOGLE_WALLET_CREDENTIALS}
+
+      # AWS
+      AWS_S3: ${AWS_S3}
+
+      # Frontend / API
+      PUBLIC_API_URL: ${PUBLIC_API_URL}
+    volumes:
+      - /home/ubuntu/global-bundle.pem:/app/certs/global-bundle.pem
+      - /home/ubuntu/credentials/google-wallet.json:/app/credentials/google-wallet.json:ro
+      - /home/ubuntu/certs/samba-ca.pem:/app/certs/samba-ca.pem:ro
     restart: unless-stopped
