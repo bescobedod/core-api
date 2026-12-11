@@ -32,6 +32,11 @@ COPY --from=builder --chown=nodeapp:nodejs /app/middlewares ./middlewares
 COPY --from=builder --chown=nodeapp:nodejs /app/models ./models
 COPY --from=builder --chown=nodeapp:nodejs /app/routes ./routes
 COPY --from=builder --chown=nodeapp:nodejs /app/services ./services
+COPY --from=builder --chown=nodeapp:nodejs /app/utils ./utils
+COPY --from=builder --chown=nodeapp:nodejs /app/views ./views
+COPY --from=builder --chown=nodeapp:nodejs /app/scripts ./scripts
+
+
 
 USER nodeapp
 

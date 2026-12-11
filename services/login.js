@@ -167,7 +167,9 @@ function generateToken(user, SECRET) {
         email_office: user.email_office,
         puesto: user.puesto_trabajo,
         id_departamento: user.id_departamento,
-        id_area: user.id_area
+        id_area: user.id_area,
+        codigo_user: user.codigo_user ,
+        id_jefe: user.id_empleado_jefe    
     }, SECRET, { expiresIn: "24h" });
 }
 
