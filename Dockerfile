@@ -38,7 +38,7 @@ COPY --from=builder --chown=nodeapp:nodejs /app/utils ./utils
 COPY --from=builder --chown=nodeapp:nodejs /app/views ./views
 COPY --from=builder --chown=nodeapp:nodejs /app/scripts ./scripts
 
-COPY credentials/google-wallet.json /app/credentials/google-wallet.json
+
 
 RUN mkdir -p /app/credentials \
     && chown -R nodeapp:nodejs /app/credentials
