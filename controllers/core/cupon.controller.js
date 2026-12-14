@@ -479,10 +479,10 @@ async function deleteCupon(req, res) {
 }
 
 async function getJefeInmediato(req, res) {
-    
+
     const aprobador = await getAprobador(req.user.id_jefe);
     if (!aprobador) {
-        return res.status(200).json( {
+        return res.status(200).json({
             nombre: "",
             codigo: "",
             mail_jefe: "",
@@ -560,7 +560,7 @@ async function revisarPorToken(req, res) {
 
         const cupon = await actualizarCupon({
             id: cuponId,
-            datosActualizacion: { status: nuevoStatus },            
+            datosActualizacion: { status: nuevoStatus },
             accion: esDenegacion ? ACCIONES.RECHAZO : ACCIONES.APROBACION,
             observacion: esDenegacion ? 'Cupón denegado' : 'Cupón aprobado',
             req,
@@ -643,9 +643,14 @@ async function getUrlWallet(req, res) {
     const cuponId = req.params.id;
     const cupon = await Cupones.findOne({ where: { id: cuponId } });
 
-    if (!cupon || String(cupon.verificador) !== req.params.verificador) {
+    const verificadorBD = String(cupon?.verificador ?? '').trim();
+    const verificadorURL = String(req.params.verificador ?? '').trim();
+
+    if (!cupon || verificadorBD !== verificadorURL) {
         return res.status(404).send('Cupón no encontrado');
     }
+
+   
 
     try {
         return res.redirect(302, generarUrlGoogleWallet(cupon));
