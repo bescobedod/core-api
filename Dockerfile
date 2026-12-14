@@ -22,6 +22,8 @@ RUN apk add --no-cache dumb-init
 RUN addgroup --system --gid 1001 nodejs
 RUN adduser --system --uid 1001 nodeapp
 
+
+
 COPY --from=builder --chown=nodeapp:nodejs /app/node_modules ./node_modules
 COPY --from=builder --chown=nodeapp:nodejs /app/package.json ./package.json
 COPY --from=builder --chown=nodeapp:nodejs /app/index.js ./index.js
@@ -36,6 +38,10 @@ COPY --from=builder --chown=nodeapp:nodejs /app/utils ./utils
 COPY --from=builder --chown=nodeapp:nodejs /app/views ./views
 COPY --from=builder --chown=nodeapp:nodejs /app/scripts ./scripts
 
+
+
+RUN mkdir -p /app/credentials \
+    && chown -R nodeapp:nodejs /app/credentials
 
 
 USER nodeapp
