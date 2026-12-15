@@ -1,6 +1,6 @@
-import  crypto from 'crypto';
+const  crypto = require('crypto');
 
-export function generarVerificador(numero, serie) {
+function generarVerificador(numero, serie) {
     return crypto
         .createHash('md5')
         .update(`${numero}|${serie}`, 'utf8')
@@ -8,3 +8,7 @@ export function generarVerificador(numero, serie) {
         .substring(0, 5)
         .toUpperCase();
 }
+
+module.exports= {
+    generarVerificador
+};
