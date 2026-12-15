@@ -334,6 +334,55 @@ async function getBodegasCuartoFrio(req, res) {
     }
 }
 
+// Las cantidades del camión llegan en bolsas (Unidad de Venta), pero los
+// documentos de SAP (transferencia y entrega) se mueven en la Unidad de
+// Inventario (libras en Pollo). Se re-consulta SAP para obtener el factor
+// (sales_items_per_unit) de cada artículo en la bodega indicada, sin confiar
+// en el cliente; si un artículo no lo trae, factor 1.
+async function lineasEnUnidadInventario(tipo, lineas, whsCode) {
+    const codigos = lineas.map(l => l.codigo_producto);
+    const stockInfo = tipo === 'POLLO'
+        ? await consultarStockPollo(codigos, whsCode)
+        : await consultarStockInsumos(codigos, whsCode);
+    const factorPorCodigo = new Map(stockInfo.map(s => [s.codigo_articulo, s.sales_items_per_unit || 1]));
+
+    return lineas.map(l => ({
+        codigo_producto: l.codigo_producto,
+        cantidad: Number(l.cantidad) * (factorPorCodigo.get(l.codigo_producto) || 1)
+    }));
+}
+
+// Solo para el traslado de Insumos a bodega central: el área pide que el
+// documento quede en la unidad de empaque de cada artículo (ej. 1 PAQ0500)
+// y no desglosado en la unidad base (500 UNIDAD). Se usa la UdM de venta
+// predeterminada del artículo en SAP, que es la misma unidad en la que la
+// vista muestra y captura las cantidades (su factor = SalesItemsPerUnit),
+// así que la cantidad del usuario se manda tal cual. Artículos sin grupo
+// de UdM (-1) o sin UdM de venta caen a la conversión a unidad base.
+async function lineasEnUnidadVentaInsumos(lineas, whsCode) {
+    const codigos = lineas.map(l => l.codigo_producto);
+    const stockInfo = await consultarStockInsumos(codigos, whsCode);
+    const infoPorCodigo = new Map(stockInfo.map(s => [s.codigo_articulo, s]));
+
+    return lineas.map(l => {
+        const info = infoPorCodigo.get(l.codigo_producto);
+        const usaGrupoUom = info && info.uom_group_entry !== null && info.uom_group_entry !== -1;
+
+        if (usaGrupoUom && info.uom_venta_entry > 0) {
+            return {
+                codigo_producto: l.codigo_producto,
+                cantidad: Number(l.cantidad),
+                uom_entry: info.uom_venta_entry
+            };
+        }
+
+        return {
+            codigo_producto: l.codigo_producto,
+            cantidad: Number(l.cantidad) * (info?.sales_items_per_unit || 1)
+        };
+    });
+}
+
 // Ejecuta la transferencia real en SAP (camión -> cuarto frío) con
 // crearTransferenciaPollo/Insumos (las mismas que ya usa el flujo bodega ->
 // camión), y guarda un registro del traslado en Core para el historial.
@@ -383,11 +432,14 @@ async function trasladarACuartoFrio(req, res) {
     let resultadoSap;
 
     try {
-        // A diferencia de enviarTransferenciaPollo/Insumos y de
-        // entregarProducto, aquí la cantidad que manda el frontend ya es la
-        // que se debe mover tal cual — no se convierte ni se multiplica por
-        // sales_items_per_unit.
-        const lineasSap = lineas.map(l => ({ codigo_producto: l.codigo_producto, cantidad: l.cantidad }));
+        // La vista muestra y valida el inventario del camión en unidades de
+        // venta (bolsas, paquetes, cajas). En Pollo la transferencia en SAP se
+        // mueve en la Unidad de Inventario (libras); en Insumos va en la unidad
+        // de empaque del artículo (ver lineasEnUnidadVentaInsumos).
+        // `lineas` se guarda en unidades de venta en el registro de Core.
+        const lineasSap = esPollo
+            ? await lineasEnUnidadInventario(tipo, lineas, whs_origen)
+            : await lineasEnUnidadVentaInsumos(lineas, whs_origen);
 
         const comentarios = esPollo
             ? `Traslado a cuarto frío - ruta ${nombre_ruta || ruta_id}`
@@ -557,23 +609,7 @@ async function entregarProducto(req, res) {
     let resultadoSap;
 
     try {
-        let lineasSap = lineas.map(l => ({ codigo_producto: l.codigo_producto, cantidad: l.cantidad }));
-
-        // Igual que en trasladarACuartoFrio: las cantidades llegan en bolsas
-        // (Unidad de Venta), la entrega en SAP se mueve en libras (Unidad de
-        // Inventario) — se convierte re-consultando SAP, sin confiar en el cliente.
-        {
-            const codigos = lineasSap.map(l => l.codigo_producto);
-            const stockInfo = tipo === 'POLLO'
-                ? await consultarStockPollo(codigos, whs_code_ruta)
-                : await consultarStockInsumos(codigos, whs_code_ruta);
-            const factorPorCodigo = new Map(stockInfo.map(s => [s.codigo_articulo, s.sales_items_per_unit || 1]));
-
-            lineasSap = lineasSap.map(l => ({
-                ...l,
-                cantidad: Number(l.cantidad) * (factorPorCodigo.get(l.codigo_producto) || 1)
-            }));
-        }
+        const lineasSap = await lineasEnUnidadInventario(tipo, lineas, whs_code_ruta);
 
         const comentarios = `Entrega de producto - ruta ${nombre_ruta || ruta_id}`;
 

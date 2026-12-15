@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const login = require('../services/login');
+const olvidePassword = require('../services/olvidePassword');
 const sap = require('../integrations/sap/sapClient');
 const menus = require('../controllers/core/menu.controller');
 const tiendas = require('../controllers/pdv/tienda.controller');
@@ -201,6 +202,7 @@ router.post('/pedido/firmarTicketInsumos', auth, pedidos.firmarTicketInsumos)
 //LOGIN
 router.post('/login', login.login);
 router.post('/validateLogin/:email', login.validateLogin);
+router.post('/olvidePassword', olvidePassword.olvidePassword);
 
 //SAP
 // router.post('/loginSAP', sap.loginSAP);

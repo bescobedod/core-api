@@ -5,7 +5,7 @@ const UsersModel = require('../models/pioapp/users.model');
 const initDetalleEmpleadoCootragua = require('../models/nomina/views/vwDetalleEmpleadoCootragua.view');
 const sequelize = require('../configuration/db');
 const { sequelizeInit } = require('../configuration/db');
-const { Op } = require('sequelize');
+const { Op, fn, col, where } = require('sequelize');
 require('dotenv').config();
 
 const SECRET = process.env.DB_SECRET_KEY;
@@ -108,12 +108,19 @@ async function validateLogin(req, res) {
     }
 }
 
+//El código de empleado no distingue mayúsculas y minúsculas (al8639 = AL8639) y se ignoran
+//los espacios, tanto en lo escrito como en lo guardado. El correo se sigue comparando tal cual.
+function codigoIgualA(columna, identifier) {
+    const codigoNormalizado = String(identifier).replace(/\s+/g, '').toUpperCase();
+    return where(fn('UPPER', fn('REPLACE', col(columna), ' ', '')), codigoNormalizado);
+}
+
 async function findUserInPioApp(UsersModel, identifier) {
     return await UsersModel.findOne({
         where: {
             [Op.or]: [
                 { email: identifier },
-                { codigo_user: identifier }
+                codigoIgualA('codigo_user', identifier)
             ]
         }
     });
@@ -123,7 +130,7 @@ async function findEmployeeInNomina(EmpleadoModel, identifier) {
     return await EmpleadoModel.findOne({
         where: {
             [Op.or]: [
-                { aliasCodigo: identifier },
+                codigoIgualA('aliasCodigo', identifier),
                 { email: identifier }
             ],
             baja: 0

@@ -225,9 +225,17 @@ async function crearPedidoActivoFijo(req, res) {
     const t = await sequelizeCore.transaction();
 
     try {
+        // La tienda puede tener una ruta de INSUMOS y otra de VERDURA activas a
+        // la vez: Activo Fijo se despacha como Insumos, así que solo vale la de
+        // INSUMOS (sin el filtro, findOne podía devolver la de verduras).
         const asignacionRuta = await TiendaRutaInsumosModel.findOne({
             where: { id_tienda_pdv: id_tienda, fecha_fin_asignacion: null },
-            include: [{ model: CatalogoRutaInsumosModel, as: 'ruta' }],
+            include: [{
+                model: CatalogoRutaInsumosModel,
+                as: 'ruta',
+                where: { tipo_ruta: 'INSUMOS' },
+                required: true
+            }],
             transaction: t
         });
 
@@ -333,6 +341,8 @@ const ESTADO_PENDIENTE_ENRIQUECIMIENTO = 'PENDIENTE_ENRIQUECIMIENTO';
 const ESTADOS_FECHA_EDITABLE = ['PENDIENTE_ENRIQUECIMIENTO', 'RECIBIDO', 'VALIDADO'];
 const ESTADOS_RUTA_DESPACHADA = ['EN_TRANSITO', 'ENTREGADO', 'ENTREGADO_PARCIAL'];
 const ESTADO_NO_ENTREGADO = 'NO_ENTREGADO';
+// Estados en los que fecha_recepcion es la de la tienda (la pone PioApp).
+const ESTADOS_CON_FECHA_RECEPCION = ['ENTREGADO', 'ENTREGADO_PARCIAL', ESTADO_NO_ENTREGADO];
 
 function fechaHoyGuatemala() {
     // en-CA da el formato YYYY-MM-DD
@@ -3045,27 +3055,8 @@ function construirPdfResumenRuta(res, { nombreRuta, fecha, preliminar, carga = n
             { ancho: anchoTotal, alinear: 'center', negrita: true }
         ]);
 
-        const yEncabezado = doc.y;
-        doc.font('Helvetica-Bold').fontSize(8);
-        doc.text('Código', colCodigo, yEncabezado, { width: anchoCodigo });
-        doc.text('Nombre', colNombre, yEncabezado, { width: anchoNombre });
-        doc.text('Unidad', colUnidad, yEncabezado, { width: anchoUnidad });
-        grupoTiendas.forEach((t, i) => {
-            doc.text(textoColumna(t), colsTiendas[i], yEncabezado, { width: anchoTienda, align: 'center' });
-        });
-        doc.text('Total', colTotal, yEncabezado, { width: anchoTotal, align: 'center' });
-
-        const alturaEncabezado = Math.max(
-            10,
-            ...grupoTiendas.map(t => doc.heightOfString(textoColumna(t), { width: anchoTienda }))
-        );
-        doc.y = yEncabezado + alturaEncabezado + 4;
-        doc.moveTo(startX, doc.y).lineTo(colTotal + anchoTotal, doc.y).strokeColor('#999999').stroke();
-        doc.moveDown(0.3);
-
-        return { colCodigo, colNombre, colUnidad, colsTiendas, colTotal, anchoTienda };
         const celdasEncabezado = celdasDesdeColumnas(columnas, [
-            'Código', 'Nombre', 'Unidad', ...grupoTiendas.map(t => t.nombre_tienda), 'Total'
+            'Código', 'Nombre', 'Unidad', ...grupoTiendas.map(textoColumna), 'Total'
         ]);
         dibujarCeldasTabla(doc, celdasEncabezado, { fuenteBase: 'Helvetica-Bold', fondo: TABLA_COLOR_FONDO_ENCABEZADO });
 
@@ -3139,6 +3130,11 @@ function construirBloquesPedido(cabeceras) {
             sap_entry_docentry: p.sap_entry_docentry,
             sap_entry_docnum: p.sap_entry_docnum,
             fecha_pedido: p.fecha_pedido,
+            // fecha_recepcion la crea Core al ingresar el pedido, pero PioApp
+            // la reescribe cuando la tienda confirma la recepción (o la no
+            // entrega). Solo se usa en esos estados; en los demás todavía es
+            // el ingreso a Core y no se muestra.
+            fecha_recepcion_tienda: ESTADOS_CON_FECHA_RECEPCION.includes(p.estado) ? p.fecha_recepcion : null,
             items: p.detalle.map(d => ({
                 codigo_producto: d.codigo_producto,
                 nombre_producto: d.descripcion_producto,
@@ -3707,6 +3703,30 @@ function dibujarResumenGeneral(doc, L, resumenGeneral, mensajeVacio) {
     }
 }
 
+// "02/12/2026 09:39" en hora de Guatemala, para fechas con hora de la BD.
+const FORMATO_FECHA_HORA_GUATEMALA = new Intl.DateTimeFormat('es-GT', {
+    timeZone: 'America/Guatemala', day: '2-digit', month: '2-digit', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+});
+
+function fechaHoraGuatemalaTexto(valor) {
+    if (!valor) return null;
+    const fecha = new Date(valor);
+    return Number.isNaN(fecha.getTime()) ? null : FORMATO_FECHA_HORA_GUATEMALA.format(fecha).replace(',', '');
+}
+
+// Las tres fechas de un pedido (mismas que en el Excel) en una línea:
+// pedido, requerida y recepción (o no entrega). En ruta o sin enviar la
+// tercera queda en "—".
+function lineaFechasBloque(bloque) {
+    const fechaCorta = valor => (valor ? fechaDdMmAaaa(String(valor).slice(0, 10)) : '—');
+    const etiquetaTercera = bloque.estado === ESTADO_NO_ENTREGADO ? 'No entregado' : 'Recepción';
+
+    return `Fecha de pedido: ${fechaCorta(bloque.fecha_pedido)}    ` +
+        `Fecha requerida: ${fechaCorta(bloque.fecha_requerida)}    ` +
+        `${etiquetaTercera}: ${fechaHoraGuatemalaTexto(bloque.fecha_recepcion_tienda) || '—'}`;
+}
+
 // Cada ruta como sección (con su carga en Pollo) y, dentro, un bloque por
 // pedido con su tabla de artículos.
 function dibujarRutasConBloques(doc, L, rutasConBloques, { conEntregas, conCarga }) {
@@ -3732,11 +3752,13 @@ function dibujarRutasConBloques(doc, L, rutasConBloques, { conEntregas, conCarga
         }
 
         ruta.bloques.forEach((bloque) => {
-            if (doc.y + alturaEstimadaBloque(bloque, { mostrarDocsSap: conEntregas }) > doc.page.height - doc.page.margins.bottom) {
+            const detalles = [lineaFechasBloque(bloque)];
+
+            if (doc.y + alturaEstimadaBloque(bloque, { mostrarDocsSap: conEntregas, lineasExtra: detalles.length }) > doc.page.height - doc.page.margins.bottom) {
                 doc.addPage();
             }
 
-            dibujarEncabezadoBloque(doc, L, bloque, { mostrarEstado: conEntregas, mostrarDocsSap: conEntregas });
+            dibujarEncabezadoBloque(doc, L, bloque, { mostrarEstado: conEntregas, mostrarDocsSap: conEntregas, detalles });
             dibujarEncabezadoTabla(doc, L);
 
             bloque.items.forEach((item) => {
@@ -3777,8 +3799,8 @@ function dibujarSeccionNoEntregados(doc, noEntregados = []) {
 
     noEntregados.forEach((bloque) => {
         const detalles = [
-            `Ruta: ${bloque.nombre_ruta}    Fecha de entrega: ${String(bloque.fecha_requerida || '—').slice(0, 10)}`,
-            `Piloto: ${bloque.piloto_nombre || 'Sin asignar'}    Camión: ${bloque.camion_placa || 'Sin asignar'}`
+            lineaFechasBloque(bloque),
+            `Ruta: ${bloque.nombre_ruta}    Piloto: ${bloque.piloto_nombre || 'Sin asignar'}    Camión: ${bloque.camion_placa || 'Sin asignar'}`
         ];
 
         if (doc.y + alturaEstimadaBloque(bloque, { mostrarDocsSap: false, lineasExtra: detalles.length }) > doc.page.height - doc.page.margins.bottom) {

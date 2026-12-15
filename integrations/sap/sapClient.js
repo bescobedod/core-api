@@ -750,7 +750,8 @@ async function consultarArticulosInsumosPorCodigo(codigos) {
                     ItemCode: item.ItemCode,
                     ItemName: item.ItemName,
                     SalesUnit: item.SalesUnit,
-                    activo: item.Frozen === 'N' && item.Valid === 'Y',
+                    // Service Layer devuelve 'tNO'/'tYES'; se acepta también 'N'/'Y'.
+                    activo: ['N', 'tNO'].includes(item.Frozen) && ['Y', 'tYES'].includes(item.Valid),
                     grupo_sap: item.ItemGroups?.GroupName || null
                 });
             }
@@ -851,7 +852,12 @@ async function consultarStockInsumos(codigosArticulo, whsCode = WHS_INSUMOS) {
                     unidad_venta: item.SalesUnit,
                     unidad_inventario: item.InventoryUOM || null,
                     sales_items_per_unit: salesItemsPerUnit,
-                    bolsas_completas: bolsasCompletas
+                    bolsas_completas: bolsasCompletas,
+                    // Grupo de UdM del artículo (-1 = manual) y su UdM de venta
+                    // predeterminada (ej. 33 = PAQ0500), para registrar documentos
+                    // en la unidad de empaque en lugar de la unidad base.
+                    uom_group_entry: item.UoMGroupEntry ?? null,
+                    uom_venta_entry: item.DefaultSalesUoMEntry ?? null
                 });
             } catch (err) {
                 if (err.response?.status === 404) {
@@ -949,6 +955,9 @@ async function crearTransferenciaPollo({ fromWarehouse, toWarehouse, lineas, com
 
 // Igual que crearTransferenciaPollo, pero en la base fija de insumos
 // (WhsCode origen siempre "01").
+// Si una línea trae uom_entry, su cantidad va en esa UdM de empaque (ej.
+// 1 PAQ0500) y SAP la convierte a la unidad de inventario; si no, la
+// cantidad va en la unidad de inventario, como siempre.
 async function crearTransferenciaInsumos({ fromWarehouse, toWarehouse, lineas, comentarios }) {
     if (!fromWarehouse || !toWarehouse) {
         throw new Error('fromWarehouse y toWarehouse son requeridos');
@@ -974,7 +983,8 @@ async function crearTransferenciaInsumos({ fromWarehouse, toWarehouse, lineas, c
                 ItemCode: l.codigo_producto,
                 Quantity: Number(l.cantidad),
                 WarehouseCode: toWarehouse,
-                FromWarehouseCode: fromWarehouse
+                FromWarehouseCode: fromWarehouse,
+                ...(l.uom_entry ? { UoMEntry: l.uom_entry, UseBaseUnits: 'tNO' } : {})
             }))
         };
 
