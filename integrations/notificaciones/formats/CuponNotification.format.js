@@ -23,7 +23,7 @@ const fila = (etiqueta, valor) => `
 
 
 
-function buildCuponAprobacionHtml(cupon, solicitante) {
+function buildCuponAprobacionHtml(cupon, solicitante, usuario) {
     const emailSolicitante = cupon.email_solicitante;
     const emailAprobador = cupon.email_aprobador;
 
@@ -42,7 +42,9 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
                 'vigencia',
                 'monto',
                 'motivo'
-            ]
+            ],
+            notificarApp: cupon.usuarioS.id_users ,
+            mensajeApp: 'Tu cupón externo fue aprobado y ya está disponible.'
         },
 
         'INTERNO-PENDIENTE': {
@@ -59,7 +61,9 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
                 'monto',
                 'solicitante',
                 'motivo'
-            ]
+            ],
+            notificarApp: cupon.usuarioA.id_users,
+            mensajeApp: 'Tienes una solicitud de cupón pendiente de aprobación.'
         },
 
         'INTERNO-APROBADO': {
@@ -76,7 +80,9 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
                 'vigencia',
                 'monto',
                 'motivo'
-            ]
+            ],
+            notificarApp: cupon.usuarioS.id_users,
+            mensajeApp: 'Tu cupón fue aprobado. Ya puedes descargarlo.'
         },
 
         'INTERNO-DENEGADO': {
@@ -90,7 +96,9 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
                 'vigencia',
                 'monto',
                 'motivo'
-            ]
+            ],
+            notificarApp:  cupon.usuarioS.id_users ,
+            mensajeApp: 'Tu solicitud de cupón fue denegada.'
         },
 
         'DONACION-APROBADO': {
@@ -105,7 +113,9 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
                 'verificador',
                 'vigencia',
                 'monto'
-            ]
+            ],
+            notificarApp: cupon.usuarioS.id_users ,
+            mensajeApp: 'Se generó un cupón por donación.'
         },
 
         DEFAULT: {
@@ -122,7 +132,9 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
                 'monto',
                 'solicitante',
                 'motivo'
-            ]
+            ],
+            notificarApp: cupon.usuarioS.id_users,
+            mensajeApp: 'Tu solicitud de cupón fue registrada.'
         }
     };
 
@@ -233,8 +245,10 @@ function buildCuponAprobacionHtml(cupon, solicitante) {
     </div>`;
 
     return {
+        notificarApp: texto.notificarApp ?? null,
         notificarA: texto.notificarA ?? null,
-        html
+        html,
+        texto
     };
 }
 

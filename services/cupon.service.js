@@ -7,6 +7,7 @@ const UsersModel = require('../models/pioapp/users.model');
 const { generarVerificador } = require('../utils/cryptof');
 const { ACCIONES, HistorialCupones } = require('../models/pioapp/tbl_cupon_historial.model');
 const { sequelizePioApp } = require('../configuration/db');
+const { enviarNotificacion } = require('./notificacionService');
 
 
 //Fix: migraciones esquema viejo
@@ -54,7 +55,7 @@ async function guardarCupones(datos, cantidad = 1, req) {
             const verificador = await generarVerificador(cupon.numero, datos.serie);
 
             await cupon.update({ verificador }, { transaction });
-            let mensajeRegistro = cantidad ==1?`Se creo 1 cupon` : `Se crearon ${cantidad} cupones de esta serie`
+            let mensajeRegistro = cantidad == 1 ? `Se creo 1 cupon` : `Se crearon ${cantidad} cupones de esta serie`
             await registrarHistorial(
                 {
                     cupon: cupon, usuario: req.user.codigo_user, accion: ACCIONES.CREACION, observacion: mensajeRegistro,
@@ -77,7 +78,7 @@ async function actualizarCupon({
     accion = ACCIONES.MODIFICACION,
     observacion,
     req,
-    usuario,    
+    usuario,
     origen = 'WEB'
 }) {
     const transaction = await sequelizePioApp.transaction();
@@ -155,7 +156,7 @@ async function registrarHistorial({
     datosNuevos = null,
     req,
     transaction,
-    origen ='WEB'
+    origen = 'WEB'
 }) {
 
     return await HistorialCupones.create({
@@ -215,11 +216,18 @@ async function notificarCupones({
             return;
         }
 
-        const nuevoCupon = cuponesCreados;
+        const incluirUsuarios = [
+            { model: UsersModel, as: 'usuarioS' },
+            { model: UsersModel, as: 'usuarioA' }
+        ];
 
+        const nuevoCupon = await Cupones.findByPk(cuponesCreados.id, {
+            include: incluirUsuarios
+        });
         const email = buildCuponAprobacionHtml(
             nuevoCupon,
             usuario?.nombre ?? 'Usuario',
+            usuario
         );
 
         if (email.notificarA) {
@@ -229,6 +237,23 @@ async function notificarCupones({
                 asunto: 'CUPON POLLO PINULITO',
                 bodyHtml: email.html
             });
+        }
+
+        try {
+            if (email.notificarApp) {
+                try {
+                    await enviarNotificacion({
+                        user: email.notificarApp,
+                        title: email.texto.titulo,
+                        body: email.texto.mensajeApp,
+                        dataPayload: { solicitudId: nuevoCupon.id },
+                    });
+                } catch (error) {
+                    console.error("[Notificacion]", error);
+                }
+            }
+        } catch (error) {
+            console.error("[Notificacion]", error);
         }
 
     } catch (error) {
