@@ -12,6 +12,7 @@ const { pagina } = require('../../views/cupon.js');
 const { generarUrlGoogleWallet, generarUrlCorta } = require('../../services/googleWallet.js');
 const { generarCuponPdf } = require('../../services/cuponPdf.js');
 const { ACCIONES, HistorialCupones } = require('../../models/pioapp/tbl_cupon_historial.model.js');
+const UserModel = require('../../models/pioapp/users.model.js');
 
 
 
@@ -114,6 +115,12 @@ async function getAllCupones(req, res) {
 
         if (serie?.trim()) {
             where.serie = { [Op.iLike]: `%${serie.trim()}%` };
+        }
+        if (serie?.trim()) {
+            const lista = series.split(',').map(s => s.trim()).filter(Boolean);
+            if (lista.length) {
+                where.serie = { [Op.in]: lista };
+            }
         }
 
         if (verificador?.trim()) {
@@ -650,7 +657,7 @@ async function getUrlWallet(req, res) {
         return res.status(404).send('Cupón no encontrado');
     }
 
-   
+
 
     try {
         return res.redirect(302, generarUrlGoogleWallet(cupon));
@@ -739,6 +746,231 @@ async function getHistorialCupon(req, res) {
 }
 
 
+// ======================================
+// POST - Crear un cupón  
+// ======================================
+
+async function createCuponBirthday(req, res) {
+    try {
+        const {
+            tipo,
+            serie,
+            monto,
+            cantidad,
+            fecha_inicio,
+            fecha_vencimiento,
+        } = req.body;
+
+        // Required fields for this serie
+        const body = req.body;
+        const serieKey = String(serie ?? '').toUpperCase();
+        const required = [
+            ...REQUIRED_ALWAYS,
+            ...(REQUIRED_BY_SERIE[serieKey] ?? REQUIRED_BY_SERIE.DEFAULT)
+        ];
+
+        const missing = required.filter((campo) => isEmpty(body[campo]));
+        if (missing.length > 0) {
+            return res.status(400).json({
+                success: false,
+                message: 'Faltan campos obligatorios',
+                campos: missing
+            });
+        }
+        const montoNum = Number(monto);
+        if (!Number.isFinite(montoNum) || montoNum <= 0) {
+            return res.status(400).json({
+                success: false,
+                message: 'El monto no puede ser negativo o igual a 0'
+            });
+        }
+
+        const cantidadNum = isEmpty(cantidad) ? 1 : Number(cantidad);
+        if (!Number.isInteger(cantidadNum) || cantidadNum < 1) {
+            return res.status(400).json({
+                success: false,
+                message: 'La cantidad debe ser un entero mayor a 0'
+            });
+        }
+
+        if (new Date(fecha_vencimiento) < new Date(fecha_inicio)) {
+            return res.status(400).json({
+                success: false,
+                message: 'La fecha de vencimiento no puede ser anterior a la fecha de inicio'
+            });
+        }
+        let cuponesCreados;
+        const user = await UserModel.findOne({
+            where: { codigo_user: req.body.codigo_user },
+            limit: 1
+        })
+        req.user = user;
+        cuponesCreados = await guardarCupones({
+            ...req.body,
+            montoNum,
+            status: 'APROBADO',
+        }, cantidadNum, req);
+
+        return res.status(201).json({
+            success: true,
+            message: 'Cupón creado correctamente',
+            data: cuponesCreados
+        });
+
+    } catch (err) {
+        console.error('Error al crear cupón:', err);
+        return res.status(500).json({ success: false, error: err.message });
+    }
+}
+
+async function getCuponesExternal(req, res) {
+    
+
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const limit = Math.min(
+        Math.max(parseInt(req.query.limit, 10) || 10, 1),
+        100
+    );
+
+    const {     
+        serie,
+        verificador,
+        desde,
+        hasta,
+        status
+    } = req.query;
+
+    try {
+     
+
+
+        const where = {};        
+
+        
+        if (serie?.trim()) {
+            const lista = serie.split(',').map(s => s.trim()).filter(Boolean);
+            if (lista.length) {
+                where.serie = { [Op.in]: lista };
+            }
+        }     
+
+        if (status?.trim() && status != "Todos") {
+            where.status = status.trim();
+        }
+
+
+      
+
+
+        const { rows, count } = await Cupones.findAndCountAll({
+            where,            
+            order: [
+
+                ['id', 'DESC']
+            ],
+            limit,
+            offset: (page - 1) * limit,
+            distinct: true
+        });      
+
+        return res.status(200).json({
+            success: true,
+            total: count,
+            page,
+            limit,
+            totalPages: Math.ceil(count / limit),
+            data: rows
+        });
+
+    } catch (err) {
+        console.error('Error al buscar cupones:', err);
+
+        return res.status(500).json({
+            success: false,
+            error: err.message
+        });
+    }
+}
+
+
+
+// ======================================
+// POST - Crear un cupón  externo
+// CUpones sistemas externos como Genesis
+// ======================================
+
+async function createExternalCupon(req, res) {
+    try {
+        const {          
+            serie,
+            monto,
+            cantidad,
+            fecha_inicio,
+            fecha_vencimiento,
+            tipo,
+            motivo,
+        } = req.body;
+
+        // Required fields for this serie
+        const body = req.body;
+        const serieKey = String(serie ?? '').toUpperCase();
+        const required = [
+            ...REQUIRED_ALWAYS,
+            ...(REQUIRED_BY_SERIE[serieKey] ?? REQUIRED_BY_SERIE.DEFAULT)
+        ];
+
+        const missing = required.filter((campo) => isEmpty(body[campo]));
+        if (missing.length > 0) {
+            return res.status(400).json({
+                success: false,
+                message: 'Faltan campos obligatorios',
+                campos: missing
+            });
+        }
+        const montoNum = Number(monto);
+        if (!Number.isFinite(montoNum) || montoNum <= 0) {
+            return res.status(400).json({
+                success: false,
+                message: 'El monto no puede ser negativo o igual a 0'
+            });
+        }
+
+        const cantidadNum = isEmpty(cantidad) ? 1 : Number(cantidad);
+        if (!Number.isInteger(cantidadNum) || cantidadNum < 1) {
+            return res.status(400).json({
+                success: false,
+                message: 'La cantidad debe ser un entero mayor a 0'
+            });
+        }
+
+        if (new Date(fecha_vencimiento) < new Date(fecha_inicio)) {
+            return res.status(400).json({
+                success: false,
+                message: 'La fecha de vencimiento no puede ser anterior a la fecha de inicio'
+            });
+        }  
+        
+        req.user.codigo_user = "EXTERNO";
+        cuponesCreados = await guardarCupones({
+            ...req.body,
+            montoNum,
+            status: 'APROBADO',
+        }, cantidadNum, req);
+
+        return res.status(201).json({
+            success: true,
+            message: 'Cupón creado correctamente',
+            data: cuponesCreados
+        });
+
+    } catch (err) {
+        console.error('Error al crear cupón:', err);
+        return res.status(500).json({ success: false, error: err.message });
+    }
+}
+
+
+
 
 
 module.exports = {
@@ -756,5 +988,8 @@ module.exports = {
     getUrlWallet,
     getRedirectUrl,
     descargarPdf,
-    getHistorialCupon
+    getHistorialCupon,
+    createCuponBirthday,
+    getCuponesExternal,
+    createExternalCupon
 };

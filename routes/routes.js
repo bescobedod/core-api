@@ -338,6 +338,10 @@ router.get('/pilotoClienteSap/buscarClientes', auth, pilotoClienteSap.buscarClie
 router.get('/actived/users',auth,active.getUsers)
 router.get('/actived/manager',auth,active.getManager)
 router.get('/actived/employees/:user',auth,active.getEmployees)
+//Cupones genesis
+router.get('/cupones/search',fncBasicAuth,logApi,cupones.getCuponesExternal);
+router.post('/cupones/external',fncBasicAuth,logApi,cupones.createExternalCupon);
+
 //CUPONES
 router.get('/cupones',auth,cupones.getCupones);
 router.post('/cupones',auth,cupones.createCupon);
@@ -348,6 +352,12 @@ router.get('/cupones/all',auth,cupones.getAllCupones);
 router.get('/cupones/wallet/:id',auth, cupones.getRedirectUrl);
 router.get('/cupones/wallet/:id/:verificador', cupones.getUrlWallet);
 router.get('/cupones/:id/historial', auth,cupones.getHistorialCupon);
+//CUPONES APP
+router.post('/cupones/cumple',fncBasicAuth,cupones.createCuponBirthday);
+router.get('/cupones/:id',fncBasicAuth, cupones.getCuponById);
+
+
+
 //NOTIFICACIONES EMAIL
 router.get('/cupones/aprobar/:token', cupones.revisarPorToken);
 router.get('/cupones/denegar/:token', cupones.revisarPorToken);

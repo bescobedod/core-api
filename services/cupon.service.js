@@ -25,7 +25,8 @@ async function reservarNumeros(serie, cantidad, transaction) {
 
 async function guardarCupones(datos, cantidad = 1, req) {
     const solicitante = req.user.codigo_user;
-    const consultaAprobador = await getAprobador(req.user.id_jefe);
+    const jefe = req.user.id_jefe ?? req.user.id_empleado_jefe; 
+    const consultaAprobador = await getAprobador(jefe);
     const aprobador = consultaAprobador?.codigo_user;
     return Cupones.sequelize.transaction(async (transaction) => {
         const creados = [];
@@ -38,8 +39,8 @@ async function guardarCupones(datos, cantidad = 1, req) {
                 monto: datos.montoNum,
                 monto_total: datos.monto_total ?? 0,
                 motivo: datos.motivo?.trim() || null,
-                documento: datos.documento?.trim() || null,
-                portador: datos.portador?.trim() || null,
+                documento: datos.documento?.trim() || 'VERIFICAR DPI',
+                portador: datos.portador?.trim() || 'AL PORTADOR',
                 descripcion: datos.descripcion?.trim() || null,
                 fecha_inicio: datos.fecha_inicio,
                 fecha_vencimiento: datos.fecha_vencimiento,
