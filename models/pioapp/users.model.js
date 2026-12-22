@@ -23,7 +23,9 @@ UsersModel.init({
     email_office: { type: DataTypes.STRING(200), allowNull: true },
     id_departamento: { type: DataTypes.INTEGER, allowNull: true },
     id_area: { type: DataTypes.INTEGER, allowNull: true },
-    id_rol_core: { type: DataTypes.INTEGER, allowNull: true }
+    id_rol_core: { type: DataTypes.INTEGER, allowNull: true },
+    id_empleado_jefe: { type: DataTypes.INTEGER, allowNull: true }
+
 }, {
     sequelize: sequelizePioApp,
     tableName: 'users',
