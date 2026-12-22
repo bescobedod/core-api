@@ -118,7 +118,8 @@ async function canjearCupon(req, res) {
                 status: 'CANJEADO',
                 fecha_canjeo: new Date(),
                 empresa: req.body.empresa,
-                tienda_canje: req.body.tienda
+                tienda_canje: req.body.tienda,
+                contador_canje: cupon.contador_canje +1
             },
             accion: ACCIONES.CANJEO,
             observacion: `Cupón canjeado en ${req.body.empresa}, tienda ${req.body.tienda}`,

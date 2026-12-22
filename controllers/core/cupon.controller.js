@@ -13,7 +13,7 @@ const { generarUrlGoogleWallet, generarUrlCorta } = require('../../services/goog
 const { generarCuponPdf } = require('../../services/cuponPdf.js');
 const { ACCIONES, HistorialCupones } = require('../../models/pioapp/tbl_cupon_historial.model.js');
 const UserModel = require('../../models/pioapp/users.model.js');
-
+const EmpresaModel = require('../../models/core/tbl_empresa.model');
 
 
 
@@ -86,6 +86,13 @@ async function getAllCupones(req, res) {
         100
     );
 
+    const empresas = await EmpresaModel.findAll({
+        attributes: ['id', 'nombre', 'codigo'],
+        where: {
+            esta_activo: true
+        }
+    });
+
     const {
         tipoConsulta = 'general',
         numero,
@@ -116,12 +123,7 @@ async function getAllCupones(req, res) {
         if (serie?.trim()) {
             where.serie = { [Op.iLike]: `%${serie.trim()}%` };
         }
-        if (serie?.trim()) {
-            const lista = series.split(',').map(s => s.trim()).filter(Boolean);
-            if (lista.length) {
-                where.serie = { [Op.in]: lista };
-            }
-        }
+
 
         if (verificador?.trim()) {
             where.verificador = {
@@ -130,19 +132,31 @@ async function getAllCupones(req, res) {
         }
 
         if (desde || hasta) {
-            where.fecha_inicio = {};
+            const rangoInicio = {};   // fecha sin hora: se comparan los strings
+            const rangoCanje = {};    // fecha con hora: día de Guatemala
 
             if (desde) {
-                where.fecha_inicio[Op.gte] =
-                    new Date(`${desde}T00:00:00.000Z`);
+                rangoInicio[Op.gte] = desde;
+                rangoCanje[Op.gte] = new Date(`${desde}T00:00:00.000-06:00`);
             }
 
             if (hasta) {
-                const fechaHasta = new Date(`${hasta}T00:00:00.000Z`);
-                fechaHasta.setUTCDate(fechaHasta.getUTCDate() + 1);
+                rangoInicio[Op.lte] = hasta;
 
-                where.fecha_inicio[Op.lt] = fechaHasta;
+                const fechaHasta = new Date(`${hasta}T00:00:00.000-06:00`);
+                fechaHasta.setUTCDate(fechaHasta.getUTCDate() + 1);
+                rangoCanje[Op.lt] = fechaHasta;
             }
+
+            where[Op.and] = [
+                ...(where[Op.and] || []),
+                {
+                    [Op.or]: [
+                        { fecha_inicio: rangoInicio },
+                        { fecha_canjeo: rangoCanje }
+                    ]
+                }
+            ];
         }
 
         if (status?.trim() && status != "Todos") {
@@ -201,9 +215,15 @@ async function getAllCupones(req, res) {
         const data = rows.map(cupon => {
             const item = cupon.toJSON();
             const esPropio = item.solicitante == req.user.codigo_user;
+            const prefijo = String(req.user.codigo_user).slice(0, 2).toUpperCase();
+            const empresaUsuario = empresas.find(e => e.codigo?.trim().toUpperCase() === prefijo);
+            const empresa = item.tipo == "INTERNO"
+                ? (empresaUsuario?.nombre ?? "N/A")
+                : "N/A";
             return {
                 ...item,
-                propio: esPropio
+                propio: esPropio,
+                empresa: empresa
             };
         });
 
@@ -824,7 +844,7 @@ async function createCuponBirthday(req, res) {
 }
 
 async function getCuponesExternal(req, res) {
-    
+
 
     const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
     const limit = Math.min(
@@ -832,7 +852,7 @@ async function getCuponesExternal(req, res) {
         100
     );
 
-    const {     
+    const {
         serie,
         verificador,
         desde,
@@ -841,29 +861,29 @@ async function getCuponesExternal(req, res) {
     } = req.query;
 
     try {
-     
 
 
-        const where = {};        
 
-        
+        const where = {};
+
+
         if (serie?.trim()) {
             const lista = serie.split(',').map(s => s.trim()).filter(Boolean);
             if (lista.length) {
                 where.serie = { [Op.in]: lista };
             }
-        }     
+        }
 
         if (status?.trim() && status != "Todos") {
             where.status = status.trim();
         }
 
 
-      
+
 
 
         const { rows, count } = await Cupones.findAndCountAll({
-            where,            
+            where,
             order: [
 
                 ['id', 'DESC']
@@ -871,7 +891,7 @@ async function getCuponesExternal(req, res) {
             limit,
             offset: (page - 1) * limit,
             distinct: true
-        });      
+        });
 
         return res.status(200).json({
             success: true,
@@ -901,7 +921,7 @@ async function getCuponesExternal(req, res) {
 
 async function createExternalCupon(req, res) {
     try {
-        const {          
+        const {
             serie,
             monto,
             cantidad,
@@ -948,13 +968,15 @@ async function createExternalCupon(req, res) {
                 success: false,
                 message: 'La fecha de vencimiento no puede ser anterior a la fecha de inicio'
             });
-        }  
-        
-        req.user.codigo_user = "EXTERNO";
+        }
+
+        req.user.codigo_user = process.env.CUPON_CODIGO_USER ?? "AL9914";
+        req.user.id_jefe = process.env.CUPON_ID_JEFE ?? "9914";
         cuponesCreados = await guardarCupones({
             ...req.body,
             montoNum,
             status: 'APROBADO',
+            origen: 'EXTERNO'
         }, cantidadNum, req);
 
         return res.status(201).json({

@@ -23,7 +23,7 @@ async function reservarNumeros(serie, cantidad, transaction) {
     return row.ultimo_numero - cantidad + 1; // primer número del rango
 }
 
-async function guardarCupones(datos, cantidad = 1, req) {
+async function guardarCupones(datos, cantidad = 1, req,origen="WEB") {
     const solicitante = req.user.codigo_user;
     const jefe = req.user.id_jefe ?? req.user.id_empleado_jefe; 
     const consultaAprobador = await getAprobador(jefe);
@@ -62,7 +62,8 @@ async function guardarCupones(datos, cantidad = 1, req) {
                     cupon: cupon, usuario: req.user.codigo_user, accion: ACCIONES.CREACION, observacion: mensajeRegistro,
                     datosAnteriores: { serie: cupon.serie, status: cupon.status },
                     datosNuevos: { serie: cupon.serie, status: cupon.status },
-                    req, transaction
+                    req, transaction,
+                    origen
                 }
             );
             creados.push(cupon);

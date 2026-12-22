@@ -38,6 +38,8 @@ Cupones.init({
 
     empresa:            { type: DataTypes.STRING(200), allowNull: true },
     tienda_canje:       { type: DataTypes.STRING(200), allowNull: true },
+    contador_canje:     { type: DataTypes.INTEGER, allowNull: true  },
+
 
 
 
