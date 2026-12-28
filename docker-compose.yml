@@ -67,6 +67,9 @@ services:
 
       # Frontend / API
       PUBLIC_API_URL: ${PUBLIC_API_URL}
+      CORE_API_USERNAME: ${CORE_API_USERNAME}
+      CORE_API_PASSWORD: ${CORE_API_PASSWORD}
+
     ##volumes:
       ##- ${PEM_PATH:-/home/ubuntu/global-bundle.pem}:/app/certs/global-bundle.pem
       ##- ${WALLET_JSON_PATH}:/app/credentials/google-wallet.json:ro  
