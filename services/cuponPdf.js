@@ -19,7 +19,7 @@ const nombre = (u) =>
 
 async function obtenerLogo() {
   if (!logoCache) {
-    const LOGO = `${process.env.AWS_S3}cupones/logo-original.jpg` ;
+    const LOGO = `${process.env.AWS_S3}cupones/logo-pinulito.png` ;
     const res = await fetch(LOGO);
     if (!res.ok) throw new Error(`No se pudo descargar el logo: ${res.status}`);
     const base64 = Buffer.from(await res.arrayBuffer()).toString("base64");

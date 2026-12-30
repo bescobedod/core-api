@@ -40,7 +40,8 @@ Cupones.init({
     tienda_canje:       { type: DataTypes.STRING(200), allowNull: true },
     contador_canje:     { type: DataTypes.INTEGER, allowNull: true  },
 
-
+    item_code:          { type: DataTypes.STRING(255), allowNull: true },
+    api_token:          { type: DataTypes.INTEGER, allowNull: true  },
 
 
 }, {

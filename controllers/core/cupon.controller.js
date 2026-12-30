@@ -1,19 +1,21 @@
-const Cupones = require('../../models/pioapp/tbl_cupones.model.js');
-const UsersModel = require('../../models/pioapp/users.model');
-const AreaModel = require('../../models/pioapp/tbl_area.model');
-const { Op } = require('sequelize');
-const path = require('path');
 const fs = require('fs/promises');
+const path = require('path');
+const { Op } = require('sequelize');
+const Cupones = require('../../models/pioapp/tbl_cupones.model.js');
+const CuponesItems = require('../../models/pioapp/tbl_cupones_items.model.js');
+const CuponesProductos = require('../../models/pioapp/tbl_cupones_productos.model.js');
+const { ACCIONES, HistorialCupones } = require('../../models/pioapp/tbl_cupon_historial.model.js');
+const UsersModel = require('../../models/pioapp/users.model.js');
+const AreaModel = require('../../models/pioapp/tbl_area.model.js');
+const EmpresaModel = require('../../models/core/tbl_empresa.model.js');
 const { verificarTokenAprobacion } = require('../../integrations/notificaciones/formats/CuponNotification.format.js');
 const { CARPETA_CSV, verificarTokenDescarga } = require('../../integrations/notificaciones/formats/CuponNotificationFile.format.js');
-const { guardarCupones, getAprobador, notificarCupones, registrarHistorial, actualizarCupon } = require('../../services/cupon.service.js');
+const { actualizarCupon, getAprobador, guardarCupones, notificarCupones } = require('../../services/cupon.service.js');
+const { generarCuponPdf } = require('../../services/cuponPdf.js');
+const { generarUrlCorta, generarUrlGoogleWallet } = require('../../services/googleWallet.js');
 const { isEmpty } = require('../../utils/formatters.js');
 const { pagina } = require('../../views/cupon.js');
-const { generarUrlGoogleWallet, generarUrlCorta } = require('../../services/googleWallet.js');
-const { generarCuponPdf } = require('../../services/cuponPdf.js');
-const { ACCIONES, HistorialCupones } = require('../../models/pioapp/tbl_cupon_historial.model.js');
-const UserModel = require('../../models/pioapp/users.model.js');
-const EmpresaModel = require('../../models/core/tbl_empresa.model');
+
 
 
 
@@ -100,7 +102,8 @@ async function getAllCupones(req, res) {
         verificador,
         desde,
         hasta,
-        status
+        status,
+        tipo,
     } = req.query;
 
     try {
@@ -115,6 +118,10 @@ async function getAllCupones(req, res) {
 
 
         const where = {};
+
+        if (tipo?.trim()) {
+            where.tipo = tipo.trim();
+        }
 
         if (numero?.trim()) {
             where.numero = numero.trim();
@@ -187,16 +194,13 @@ async function getAllCupones(req, res) {
             ],
             required: tipoConsulta != "general"
         };
-
-        // FIX: Restrict each query to the authenticated user.
+    
         if (tipoConsulta === 'solicitante') {
             usuarioS.where = { codigo_user: codigo };
         }
 
         if (tipoConsulta === 'aprobador') {
-            usuarioA.where = { codigo_user: codigo };
-
-            // Only coupons awaiting approval.
+            usuarioA.where = { codigo_user: codigo };        
             where.status = 'PENDIENTE';
         }
 
@@ -295,7 +299,7 @@ async function createCupon(req, res) {
         } = req.body;
 
         // Required fields for this serie
-        const body = req.body;
+        const body = req.body; 
         const serieKey = String(serie ?? '').toUpperCase();
         const required = [
             ...REQUIRED_ALWAYS,
@@ -404,11 +408,10 @@ async function updateCupon(req, res) {
         const camposPermitidos = [
             'serie', 'numero', 'verificador', 'monto',
             'fecha_creacion', 'fecha_vencimiento',
-            'fecha_canjeo', 'solicitante', 'aprobador', 'status'
-        ];
+            'fecha_canjeo', 'solicitante', 'status'
+        ]; 
 
         const datosActualizacion = {};
-
         for (const campo of camposPermitidos) {
             if (Object.prototype.hasOwnProperty.call(req.body, campo)) {
                 datosActualizacion[campo] = req.body[campo];
@@ -436,6 +439,21 @@ async function updateCupon(req, res) {
         const cambioStatus =
             datosActualizacion.status !== undefined &&
             datosActualizacion.status !== cuponActual.status;
+
+        const codigoUsuario = String(req.user.codigo_user ?? '').trim();
+        const codigoAprobador = String(cuponActual.aprobador ?? '').trim();
+
+        const requiereAprobador =
+            cambioStatus &&
+            cuponActual.tipo === 'INTERNO' &&
+            datosActualizacion.status === 'APROBADO';
+
+        if (requiereAprobador && (!codigoUsuario || codigoUsuario !== codigoAprobador)) {
+            return res.status(403).json({
+                success: false,
+                message: 'Solo el aprobador asignado puede aprobar el cupón'
+            });
+        }
 
         const cupon = await actualizarCupon({
             id,
@@ -820,7 +838,7 @@ async function createCuponBirthday(req, res) {
             });
         }
         let cuponesCreados;
-        const user = await UserModel.findOne({
+        const user = await UsersModel.findOne({
             where: { codigo_user: req.body.codigo_user },
             limit: 1
         })
@@ -857,7 +875,12 @@ async function getCuponesExternal(req, res) {
         verificador,
         desde,
         hasta,
-        status
+        status,
+        item_code,
+        disponible,
+        api_token,
+        generado,
+        canjeado,
     } = req.query;
 
     try {
@@ -869,8 +892,19 @@ async function getCuponesExternal(req, res) {
 
         if (serie?.trim()) {
             const lista = serie.split(',').map(s => s.trim()).filter(Boolean);
-            if (lista.length) {
-                where.serie = { [Op.in]: lista };
+          
+            const exactas = lista.filter(s => !s.endsWith('*'));
+            const prefijos = lista.filter(s => s.endsWith('*')).map(s => s.slice(0, -1));
+
+            if (prefijos.length) {
+                where.serie = {
+                    [Op.or]: [
+                        ...(exactas.length ? [{ [Op.in]: exactas }] : []),
+                        ...prefijos.map(p => ({ [Op.startsWith]: p }))
+                    ]
+                };
+            } else if (exactas.length) {
+                where.serie = { [Op.in]: exactas };
             }
         }
 
@@ -878,12 +912,40 @@ async function getCuponesExternal(req, res) {
             where.status = status.trim();
         }
 
+        if (item_code?.trim()) {
+            where.item_code = item_code.trim();
+        }
 
+        // Disponible: aprobado, sin api_token asignado y no vencido
+        if (disponible === 'true') {
+            const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Guatemala' }).format(new Date());
+            where.status = 'APROBADO';
+            where.api_token = null;
+            where.fecha_vencimiento = { [Op.gte]: hoy };
+        }
 
+        if (generado === 'true') {
+            where.api_token = { [Op.ne]: null };
+        }
+
+        if (api_token?.trim()) {
+            where.api_token = api_token.trim();
+        }
 
 
         const { rows, count } = await Cupones.findAndCountAll({
             where,
+            include: [{
+                model: CuponesItems,
+                as: 'items',
+                attributes: ['id', 'cupon_id', 'producto_id', 'cantidad'],
+                separate: true,
+                include: [{
+                    model: CuponesProductos,
+                    as: 'producto',
+                    attributes: ['id', 'item_code', 'item_name', 'description', 'price', 'image']
+                }]
+            }],
             order: [
 
                 ['id', 'DESC']
@@ -912,6 +974,47 @@ async function getCuponesExternal(req, res) {
     }
 }
 
+
+
+// ======================================
+// PUT - Asignar api_token a un cupón externo
+// ======================================
+
+async function assignApiToken(req, res) {
+    try {
+        const id = Number(req.params.id);
+        const apiToken = Number(req.body.api_token);
+
+        if (![id, apiToken].every((n) => Number.isInteger(n) && n > 0)) {
+            return res.status(400).json({
+                success: false,
+                message: 'id y api_token deben ser enteros mayores a 0'
+            });
+        }
+
+        const cupon = await actualizarCupon({
+            id,
+            datosActualizacion: { api_token: apiToken },
+            observacion: `Se asigno api_token ${apiToken}`,
+            req,
+            usuario: 'GENESIS'
+        });
+
+        if (!cupon) {
+            return res.status(404).json({ success: false, message: 'Cupón no encontrado' });
+        }
+
+        return res.status(200).json({ success: true, data: cupon });
+
+    } catch (err) {
+        if (err.code === 'CUPON_NO_DISPONIBLE') {
+            return res.status(409).json({ success: false, message: err.message });
+        }
+
+        console.error('Error al asignar api_token:', err);
+        return res.status(500).json({ success: false, error: err.message });
+    }
+}
 
 
 // ======================================
@@ -1013,5 +1116,6 @@ module.exports = {
     getHistorialCupon,
     createCuponBirthday,
     getCuponesExternal,
-    createExternalCupon
+    createExternalCupon,
+    assignApiToken
 };

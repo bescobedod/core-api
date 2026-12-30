@@ -32,6 +32,7 @@ const marcajes = require('../controllers/core/marcaje.controller.js');
 const active = require('../controllers/core/active_directory.controller.js');
 const cupones = require('../controllers/core/cupon.controller.js');
 const cuponesSimphony = require('../controllers/core/cupon_symphony.controller.js');
+const cuponesProductos = require('../controllers/core/cupon_producto.controller.js');
 
 const pedidoEspecial = require('../controllers/core/pedido_especial.controller.js');
 const pedidoArtesano = require('../controllers/core/pedido_artesano.controller.js');
@@ -340,7 +341,9 @@ router.get('/actived/manager',auth,active.getManager)
 router.get('/actived/employees/:user',auth,active.getEmployees)
 //Cupones genesis
 router.get('/cupones/search',fncBasicAuth,logApi,cupones.getCuponesExternal);
+router.get('/cupones/external/productos',fncBasicAuth,logApi,cuponesProductos.getCuponesProductos);
 router.post('/cupones/external',fncBasicAuth,logApi,cupones.createExternalCupon);
+router.put('/cupones/external/:id/api-token',fncBasicAuth,logApi,cupones.assignApiToken);
 
 //CUPONES
 router.get('/cupones',auth,cupones.getCupones);
@@ -349,6 +352,12 @@ router.put('/cupones/:id',auth, cupones.updateCupon);
 router.get('/cupones/aprobador', auth,cupones.getJefeInmediato);
 router.get('/cupones/area', auth,cupones.getAreaCupon);
 router.get('/cupones/all',auth,cupones.getAllCupones);
+router.get('/cupones/productos',auth,cuponesProductos.getCuponesProductos);
+router.get('/cupones/productos/:id',auth,cuponesProductos.getCuponProductoById);
+router.post('/cupones/productos',auth,cuponesProductos.createCuponProducto);
+router.put('/cupones/productos/:id',auth,cuponesProductos.updateCuponProducto);
+router.delete('/cupones/productos/:id',auth,cuponesProductos.deleteCuponProducto);
+router.delete('/cupones/productos/:id/definitivo',auth,cuponesProductos.destroyCuponProducto);
 router.get('/cupones/wallet/:id',auth, cupones.getRedirectUrl);
 router.get('/cupones/wallet/:id/:verificador', cupones.getUrlWallet);
 router.get('/cupones/:id/historial', auth,cupones.getHistorialCupon);
@@ -376,4 +385,4 @@ router.get('/vales-comida', cuponMigration.getVale);
 
 
 
-module.exports = router
+module.exports = router

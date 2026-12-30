@@ -3,6 +3,8 @@ const { sequelizePioApp } = require('../configuration/db');
 const sequelizeInit = require('../configuration/db');     
 
 const Cupones = require('../models/pioapp/tbl_cupones.model');              
+const CuponesItems = require('../models/pioapp/tbl_cupones_items.model');
+const CuponesProductos = require('../models/pioapp/tbl_cupones_productos.model');
 const { generarVerificador } = require('../utils/cryptof');
 
 const DRY = process.argv.includes('--dry');
@@ -105,7 +107,10 @@ async function mapExterno(v) {
 }
 
 async function insertar(filas, nombre, t) {
-    if (!filas.length) return console.log(`${nombre}: nada que migrar`);
+    if (!filas.length) {
+        console.log(`${nombre}: nada que migrar`);
+        return [];
+    }
 
     const existentes = await Cupones.findAll({
         where: { [Op.or]: [...new Set(filas.map((f) => f.serie))].map((s) => ({ serie: s })) },
@@ -126,7 +131,68 @@ async function insertar(filas, nombre, t) {
         });
     }
     console.log(`${nombre}: encontrados ${filas.length}, insertados ${nuevas.length}, ya existían ${filas.length - nuevas.length}`);
-    return nuevas.length;
+    return nuevas;
+}
+
+
+function agruparExternos(filas) {
+    const vales = new Map();
+    for (const { idValeDetalle, itemCode, cantidad, ...vale } of filas) {
+        if (!vales.has(vale.idVale)) vales.set(vale.idVale, { ...vale, items: new Map() });
+        if (idValeDetalle == null) continue;
+
+        const codigo = String(itemCode ?? '').trim();
+        const cant = Number(cantidad);
+        if (!codigo || !Number.isInteger(cant) || cant < 1) {
+            throw new Error(`Detalle ${idValeDetalle} no válido: itemCode="${codigo}", cantidad=${cantidad}`);
+        }
+        const { items } = vales.get(vale.idVale);
+        items.set(codigo, (items.get(codigo) ?? 0) + cant);
+    }
+    return [...vales.values()];
+}
+
+
+async function insertarItems(nuevas, itemsPorCupon, t) {
+    const clave = (c) => `${c.serie}|${c.numero}`;
+    const conItems = new Set(nuevas.map(clave).filter((k) => itemsPorCupon.get(k)?.size));
+    if (!conItems.size) {
+        console.log('Items: nada que migrar');
+        return 0;
+    }
+
+    const codigos = [...new Set([...conItems].flatMap((k) => [...itemsPorCupon.get(k).keys()]))];
+    const productos = await CuponesProductos.findAll({
+        where: { item_code: codigos },
+        attributes: ['id', 'item_code'],
+        raw: true,
+        transaction: t,
+        logging: false,
+    });
+    const idProducto = new Map(productos.map((p) => [p.item_code, p.id]));
+    const faltantes = codigos.filter((c) => !idProducto.has(c));
+    if (faltantes.length) {
+        console.warn(`AVISO: items omitidos, productos que faltan en tbl_cupones_productos: ${faltantes.join(', ')}`);
+    }
+   
+    const cupones = await Cupones.findAll({
+        where: { serie: [...new Set(nuevas.map((n) => n.serie))] },
+        attributes: ['id', 'serie', 'numero'],
+        raw: true,
+        transaction: t,
+        logging: false,
+    });
+    const items = cupones
+        .filter((c) => conItems.has(clave(c)))
+        .flatMap((c) => [...itemsPorCupon.get(clave(c))]
+            .filter(([codigo]) => idProducto.has(codigo))
+            .map(([codigo, cantidad]) => ({ cupon_id: c.id, producto_id: idProducto.get(codigo), cantidad })));
+
+    for (let i = 0; i < items.length; i += LOTE) {
+        await CuponesItems.bulkCreate(items.slice(i, i + LOTE), { transaction: t, validate: true, logging: false });
+    }
+    console.log(`Items: insertados ${items.length} en ${new Set(items.map((i) => i.cupon_id)).size} de ${conItems.size} cupones con detalle`);
+    return items.length;
 }
 
 async function migrar() {
@@ -152,13 +218,15 @@ async function migrar() {
     ORDER BY tvc.idValeComida
 `, { type: QueryTypes.SELECT, replacements: { idComida }, logging:false });
 
-const externos = unico && !idExterno ? [] : await sequelizePdv.query(`
+const filasExternos = unico && !idExterno ? [] : await sequelizePdv.query(`
     SELECT tve.serie, tve.idVale, tve.noDocumento, tve.nombre, tve.montoTotal,
            tve.descripcionVale, tve.codEmpleado,
            CONVERT(varchar(10), tve.fechaInicio, 23) AS fechaInicio,
            CONVERT(varchar(10), tve.fechaFin, 23)    AS fechaFin,
-           sol.aliasCodigo AS solicitante
+           sol.aliasCodigo AS solicitante,
+           tved.idValeDetalle, tved.itemCode, tved.cantidad
     FROM ${mydb2}.dbo.tValeExterno tve
+    LEFT JOIN ${mydb2}.dbo.tValeExternoDetalle tved ON tved.serieVale = tve.serie
     LEFT JOIN ${mydb}.dbo.tEmpleado sol ON sol.codEmpleado = tve.codEmpleado
     WHERE tve.fechaFin >= CAST(GETDATE() AS date)
       AND tve.fechaCanje IS NULL
@@ -166,6 +234,8 @@ const externos = unico && !idExterno ? [] : await sequelizePdv.query(`
       ${serieExterno ? 'AND tve.serie = :serieExterno' : ''}
     ORDER BY tve.numero
 `, { type: QueryTypes.SELECT, replacements: { idExterno, serieExterno },logging:false });
+
+    const externos = agruparExternos(filasExternos);
 
     const cerrar = () => Promise.all([sequelizePdv.close(), sequelizePioApp.close()]);
 
@@ -180,9 +250,11 @@ const externos = unico && !idExterno ? [] : await sequelizePdv.query(`
     const t = await sequelizePioApp.transaction();
     try {
       const filasI = await Promise.all(comida.map(mapComida));
-        const totalC = await insertar(filasI, 'ValeComida', t);
+        const nuevasC = await insertar(filasI, 'ValeComida', t);
         const filasE = await Promise.all(externos.map(mapExterno));
-        const totalE = await insertar(filasE, 'ValeExterno', t);
+        const nuevasE = await insertar(filasE, 'ValeExterno', t);
+        const itemsPorCupon = new Map(filasE.map((f, i) => [`${f.serie}|${f.numero}`, externos[i].items]));
+        const totalItems = await insertarItems(nuevasE, itemsPorCupon, t);
 
         if (DRY) {
             await t.rollback();
@@ -191,7 +263,7 @@ const externos = unico && !idExterno ? [] : await sequelizePdv.query(`
             await t.commit();
             console.log('Migración terminada');
         }
-        console.log(`TOTAL CUPONES MIGRADOS: ${totalC+totalE}`)
+        console.log(`TOTAL CUPONES MIGRADOS: ${nuevasC.length + nuevasE.length}, ITEMS: ${totalItems}`);
     } catch (error) {
         await t.rollback();
         console.error('Falló, se revirtió todo:', error);

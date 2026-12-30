@@ -3,6 +3,8 @@ const { buildCuponAprobacionHtml } = require('../integrations/notificaciones/for
 const { crearArchivoCsv, firmarTokenDescarga, buildCuponesDescargaHtml, COLUMNAS_CUPONES } = require('../integrations/notificaciones/formats/CuponNotificationFile.format');
 const { enviarCorreo } = require('../integrations/notificaciones/mailClient');
 const Cupones = require('../models/pioapp/tbl_cupones.model');
+const CuponesItems = require('../models/pioapp/tbl_cupones_items.model');
+const CuponesProductos = require('../models/pioapp/tbl_cupones_productos.model');
 const UsersModel = require('../models/pioapp/users.model');
 const { generarVerificador } = require('../utils/cryptof');
 const { ACCIONES, HistorialCupones } = require('../models/pioapp/tbl_cupon_historial.model');
@@ -23,7 +25,46 @@ async function reservarNumeros(serie, cantidad, transaction) {
     return row.ultimo_numero - cantidad + 1; // primer número del rango
 }
 
+function errorItems(mensaje) {
+    const error = new Error(mensaje);
+    error.code = 'ITEMS_INVALIDOS';
+    return error;
+}
+
+// Convierte [{ item_code, cantidad }] en [{ producto_id, cantidad }] usando el catálogo.
+// Los item_code repetidos se suman en una sola línea.
+async function resolverItems(items) {
+    if (items == null) return [];
+    if (!Array.isArray(items)) throw errorItems('items debe ser un arreglo');
+
+    const cantidades = new Map();
+    for (const item of items) {
+        const codigo = String(item?.item_code ?? '').trim();
+        const cantidad = Number(item?.cantidad ?? 1);
+
+        if (!codigo) throw errorItems('Cada item debe tener item_code');
+        if (!Number.isInteger(cantidad) || cantidad < 1) {
+            throw errorItems(`La cantidad del item ${codigo} debe ser un entero mayor a 0`);
+        }
+        cantidades.set(codigo, (cantidades.get(codigo) ?? 0) + cantidad);
+    }
+    if (cantidades.size === 0) return [];
+
+    const productos = await CuponesProductos.findAll({
+        where: { item_code: [...cantidades.keys()], status: true }
+    });
+
+    const encontrados = new Set(productos.map(p => p.item_code));
+    const faltantes = [...cantidades.keys()].filter(codigo => !encontrados.has(codigo));
+    if (faltantes.length) {
+        throw errorItems(`Productos no encontrados o inactivos: ${faltantes.join(', ')}`);
+    }
+
+    return productos.map(p => ({ producto_id: p.id, cantidad: cantidades.get(p.item_code) }));
+}
+
 async function guardarCupones(datos, cantidad = 1, req,origen="WEB") {
+    const items = await resolverItems(datos.items);
     const solicitante = req.user.codigo_user;
     const jefe = req.user.id_jefe ?? req.user.id_empleado_jefe; 
     const consultaAprobador = await getAprobador(jefe);
@@ -42,6 +83,7 @@ async function guardarCupones(datos, cantidad = 1, req,origen="WEB") {
                 documento: datos.documento?.trim() || 'VERIFICAR DPI',
                 portador: datos.portador?.trim() || 'AL PORTADOR',
                 descripcion: datos.descripcion?.trim() || null,
+                item_code: datos.item_code || null,
                 fecha_inicio: datos.fecha_inicio,
                 fecha_vencimiento: datos.fecha_vencimiento,
                 fecha_canjeo: datos.fecha_canjeo || null,
@@ -69,6 +111,13 @@ async function guardarCupones(datos, cantidad = 1, req,origen="WEB") {
             creados.push(cupon);
         }
 
+        // Cada cupón creado lleva los mismos productos
+        if (items.length) {
+            await CuponesItems.bulkCreate(
+                creados.flatMap(cupon => items.map(item => ({ ...item, cupon_id: cupon.id }))),
+                { transaction }
+            );
+        }
 
         return cantidad === 1 ? creados[0] : creados;
     });
@@ -101,6 +150,16 @@ async function actualizarCupon({
             cupon.status !== 'APROBADO'
         ) {
             throw new Error('El cupón ya no está disponible para canje.');
+        }
+
+        // Evita que dos solicitudes simultáneas tomen el mismo cupón
+        if (
+            datosActualizacion.api_token != null &&
+            (cupon.api_token !== null || cupon.status !== 'APROBADO')
+        ) {
+            const error = new Error('El cupón ya no está disponible.');
+            error.code = 'CUPON_NO_DISPONIBLE';
+            throw error;
         }
 
         const datosAnteriores = {};
@@ -187,7 +246,7 @@ async function notificarCupones({
 
 }) {
     try {
-
+        return true; 
         if (cantidad > 1) {
             const archivo = await crearArchivoCsv(
                 'cupones',
