@@ -1,6 +1,6 @@
 const { Model, DataTypes } = require('sequelize');
 const { sequelizePioApp } = require('../../configuration/db');
-const UsersModel = require('../pioapp/users.model');
+const UsersModel = require('./users.model');
 
 class CuponesHistoric extends Model {}
 
@@ -39,8 +39,8 @@ CuponesHistoric.init({
     tienda_canje:       { type: DataTypes.STRING(200), allowNull: true },
 }, {
     sequelize: sequelizePioApp,
-    tableName: 'tbl_cupones_historic',
-    schema: 'app',
+    tableName: 'tbl_cupones_archive',
+    schema: 'archive',
     timestamps: false
 });
 

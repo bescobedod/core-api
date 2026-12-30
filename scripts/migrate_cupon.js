@@ -103,6 +103,7 @@ async function mapExterno(v) {
         solicitante: cortar(v.solicitante ?? MIGRACION, 100),
         aprobador:  cortar(v.solicitante ?? MIGRACION, 100),
         status: 'APROBADO',
+        item_code: v.items.size === 1 ? [...v.items.keys()][0] : null,
     };
 }
 

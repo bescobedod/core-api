@@ -79,7 +79,8 @@ async function createUserFromEmployee(UsersModel, empleadoResult) {
         password_expiration_days: 60,
         division: null,
         id_departamento: null,
-        id_area: null
+        id_area: null,
+        id_empleado_jefe: empleadoResult.codEmpleadoJefe
     });
 }
 
