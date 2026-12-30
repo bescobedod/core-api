@@ -44,7 +44,7 @@ const configDatabase = {
       dialect: process.env.DB_SECOND_CONNECTION,
       timezone: 'America/Guatemala',
       dialectOptions: {
-        ssl: {
+        ssl: process.env.DB_SSL === '0' ? false : {
           require: true,
           rejectUnauthorized: false
         },
@@ -61,7 +61,7 @@ const configDatabase = {
       dialect: process.env.DB_THIRD_CONNECTION,
       timezone: 'America/Guatemala',
       dialectOptions: {
-        ssl: {
+        ssl: process.env.DB_SSL === '0' ? false :{
           require: true,
           rejectUnauthorized: false
         },
@@ -79,7 +79,7 @@ const configDatabase = {
       timezone: '-06:00',
       dialectOptions: {
         useUTC: false,
-        ssl: {
+        ssl:process.env.DB_SSL === '0' ? false : {
           require: true,
           rejectUnauthorized: false
         }

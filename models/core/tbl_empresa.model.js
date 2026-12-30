@@ -11,7 +11,9 @@ EmpresaModel.init({
     sap_password: { type: DataTypes.STRING(100) },
     id_pdv: { type: DataTypes.STRING(100) },
     esta_activo: { type: DataTypes.BOOLEAN },
-    fecha_creacion: { type: DataTypes.DATE }
+    fecha_creacion: { type: DataTypes.DATE },
+    codigo: { type: DataTypes.STRING(100) },
+
 }, {
     sequelize: sequelize,
     tableName: 'tbl_empresa',

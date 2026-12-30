@@ -29,12 +29,20 @@ const usuarioMuellePollo = require('../controllers/core/usuario_muelle_pollo.con
 const sedeTransporte = require('../controllers/core/sede_transporte.controller.js');
 const visitas = require('../controllers/core/visita.controller.js');
 const marcajes = require('../controllers/core/marcaje.controller.js');
+const active = require('../controllers/core/active_directory.controller.js');
+const cupones = require('../controllers/core/cupon.controller.js');
+const cuponesSimphony = require('../controllers/core/cupon_symphony.controller.js');
+const cuponesProductos = require('../controllers/core/cupon_producto.controller.js');
 const pedidoEspecial = require('../controllers/core/pedido_especial.controller.js');
 const pedidoArtesano = require('../controllers/core/pedido_artesano.controller.js');
 const gruposArticulosInsumos = require('../controllers/core/grupo_articulos_insumos.controller.js');
 const auth = require('../middlewares/auth.js');
 const upload = require('../middlewares/upload.js');
 const rateLimit = require('express-rate-limit');
+const { fncBasicAuth } = require('../middlewares/basicAuth.js');
+const { logApi } = require('../middlewares/log.js');
+
+
 
 // Limita cuántas veces se puede llamar el procesamiento de archivo de pedidos
 // POS en una ventana de tiempo, ya que es una operación costosa (I/O + varias
@@ -323,5 +331,52 @@ router.post('/notificaciones/crearContexto', auth, notificacionContextos.crearCo
 router.get('/pilotoClienteSap/getPilotos', auth, pilotoClienteSap.getPilotos);
 router.post('/pilotoClienteSap/asignarClienteSap', auth, pilotoClienteSap.asignarClienteSap);
 router.get('/pilotoClienteSap/buscarClientes', auth, pilotoClienteSap.buscarClientes);
+
+
+//ACTIVE DIRECTORY
+router.get('/actived/users', auth, active.getUsers);
+router.get('/actived/manager', auth, active.getManager);
+router.get('/actived/employees/:user', auth, active.getEmployees);
+
+//CUPONES - PRODUCTOS
+router.get('/cupones/productos', auth, cuponesProductos.getCuponesProductos);
+router.get('/cupones/productos/:id', auth, cuponesProductos.getCuponProductoById);
+router.post('/cupones/productos', auth, cuponesProductos.createCuponProducto);
+router.put('/cupones/productos/:id', auth, cuponesProductos.updateCuponProducto);
+router.delete('/cupones/productos/:id', auth, cuponesProductos.deleteCuponProducto);
+router.delete('/cupones/productos/:id/definitivo', auth, cuponesProductos.destroyCuponProducto);
+
+//CUPONES - GENESIS (API externa)
+router.get('/cupones/search', fncBasicAuth, logApi, cupones.getCuponesExternal);
+router.get('/cupones/external/productos', fncBasicAuth, logApi, cuponesProductos.getCuponesProductos);
+router.post('/cupones/external', fncBasicAuth, logApi, cupones.createExternalCupon);
+router.put('/cupones/external/:id/api-token', fncBasicAuth, logApi, cupones.assignApiToken);
+
+//CUPONES - SIMPHONY
+router.post('/cupones/simphony', fncBasicAuth, logApi, cuponesSimphony.consultarCuponMonto);
+router.put('/cupones/simphony/canjear', fncBasicAuth, logApi, cuponesSimphony.canjearCupon);
+
+//CUPONES - WALLET
+router.get('/cupones/wallet/:id', auth, cupones.getRedirectUrl);
+router.get('/cupones/wallet/:id/:verificador', cupones.getUrlWallet);
+
+//CUPONES - ENLACES DE EMAIL (sin auth, validados por token)
+router.get('/cupones/aprobar/:token', cupones.revisarPorToken);
+router.get('/cupones/denegar/:token', cupones.revisarPorToken);
+router.get('/cupones/descargar/:token', cupones.descargarCsv);
+router.get('/cupones/pdf/:token', cupones.descargarPdf);
+
+//CUPONES - APP
+router.post('/cupones/cumple', fncBasicAuth, cupones.createCuponBirthday);
+
+//CUPONES - GENERAL
+router.get('/cupones', auth, cupones.getCupones);
+router.post('/cupones', auth, cupones.createCupon);
+router.get('/cupones/all', auth, cupones.getAllCupones);
+router.get('/cupones/aprobador', auth, cupones.getJefeInmediato);
+router.get('/cupones/area', auth, cupones.getAreaCupon);
+router.get('/cupones/:id/historial', auth, cupones.getHistorialCupon);
+router.put('/cupones/:id', auth, cupones.updateCupon);
+router.get('/cupones/:id', fncBasicAuth, cupones.getCuponById); // usada por la app
 
 module.exports = router
